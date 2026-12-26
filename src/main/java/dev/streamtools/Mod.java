@@ -195,6 +195,7 @@ public class Mod implements ClientModInitializer {
     static final String AMT = "\\$ ?([\\d.,]+[KMBT]?)";
     // income: /ah, /sell, /order and spawner sales (wording is a best guess)
     static final Pattern INCOME = pattern("^(?:\\+|[^:»]*?(?:bought your|you(?:'ve| have)? (?:sold|delivered|received|earned|got|made)|sold ))[^$:]*" + AMT);
+        static final Pattern BOUGHT = pattern("^[^:»]*?You bought .+? for " + AMT);
     static Pattern pattern(String regex) { return Pattern.compile(regex, Pattern.CASE_INSENSITIVE); }
 
     static void money(String raw) {
