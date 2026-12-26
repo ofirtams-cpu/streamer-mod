@@ -1,3 +1,3 @@
-{"schemaVersion":1,"id":"streamersimple","version":"2.0.0","name":"Streamer Simple","environment":"client",
+{"schemaVersion":1,"id":"streamersimple","version":"2.0.0","name":"TurtleDrop's Giveaway Mod","environment":"client",
 "entrypoints":{"client":["dev.streamtools.Mod"]},
 "depends":{"minecraft":"26.3","fabricloader":">=0.20.1","fabric-api":"*"}}
