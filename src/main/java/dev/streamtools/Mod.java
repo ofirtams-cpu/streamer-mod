@@ -10,9 +10,9 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundEvents;
@@ -38,6 +38,11 @@ public class Mod implements ClientModInitializer {
     static int answer, seconds = 60;
     static long end, timerEnd, nextStep;
     static double bid, earned, spent, tax;
+    static int joinMode = 0, hudPos = 0; // joinMode: 0 pay, 1 Twitch, 2 both
+    static double price = 1;
+    static String lastPay = "none yet", lastRaw = "";
+    static boolean lastOverlay;
+    static long lastAt;
     static String channel = "", day = LocalDate.now().toString();
     static WebSocket twitch;
     static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("streamersimple.txt");
@@ -51,43 +56,80 @@ public class Mod implements ClientModInitializer {
             while (key.consumeClick()) mc.gui.setScreen(new Menu());
             tick();
         });
-        ClientReceiveMessageEvents.GAME.register((msg, overlay) -> { if (!overlay) money(msg.getString()); });
+        ClientReceiveMessageEvents.GAME.register((msg, overlay) -> {
+            String raw = msg.getString();
+            // the same text on chat and action bar at once is one payment
+            if (raw.equals(lastRaw) && overlay != lastOverlay && System.currentTimeMillis() - lastAt < 2000) return;
+            lastRaw = raw; lastOverlay = overlay; lastAt = System.currentTimeMillis();
+            money(raw);
+        });
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("streamersimple", "hud"), (g, delta) -> {
-            int y = 6;
+            Minecraft mc = Minecraft.getInstance();
+            double profit = earned - spent - tax;
+            int x = hudPos == 1 ? g.guiWidth() - 116 : hudPos == 3 ? g.guiWidth() / 2 - 55 : 6;
+            int y = hudPos == 2 ? g.guiHeight() - 110 : hudPos == 3 ? 6 : g.guiHeight() / 3;
+            card(g, x, y, "PROFIT OF THE DAY", (profit >= 0 ? "+" : "") + fmt(profit), profit >= 0 ? 0xFF55FF55 : 0xFFFF5555);
+            card(g, x, y + 38, "TAXES LOST", "-" + fmt(tax), 0xFFFF5555);
+            int ly = y + 78;
             for (String line : lines()) {
-                g.text(Minecraft.getInstance().font, line, 6, y, 0xFFFFFFFF, true);
-                y += 11;
+                g.text(mc.font, line, x, ly, 0xFFFFFFFF, true);
+                ly += 11;
             }
         });
     }
 
-    // Change these two patterns if DonutSMP words its payment messages differently.
-    static final Pattern GOT = Pattern.compile("^\\S+ paid you \\$([\\d.,]+[KMBkmb]?)");
-    static final Pattern SENT = Pattern.compile("^You paid \\S+ \\$([\\d.,]+[KMBkmb]?)");
+    static void card(GuiGraphicsExtractor g, int x, int y, String title, String value, int color) {
+        var font = Minecraft.getInstance().font;
+        int w = Math.max(110, font.width(value) * 2 + 16);
+        g.fill(x, y, x + w, y + 34, 0xC0101018);
+        g.fill(x, y, x + 3, y + 34, color);
+        g.text(font, title, x + 9, y + 4, 0xFFAAAAAA, true);
+        g.pose().pushMatrix();
+        g.pose().translate(x + 9, y + 15);
+        g.pose().scale(2, 2);
+        g.text(font, value, 0, 0, color, true);
+        g.pose().popMatrix();
+    }
+
+    // [^:] stops players from faking a payment by typing it in chat.
+    static final Pattern GOT = Pattern.compile("^[^:»]*?([.]?\\w{3,16}) paid you \\$ ?([\\d.,]+[KMBT]?)", Pattern.CASE_INSENSITIVE);
+    static final Pattern SENT = Pattern.compile("^[^:»]*?You paid [.]?\\w{3,16} \\$ ?([\\d.,]+[KMBT]?)", Pattern.CASE_INSENSITIVE);
 
     static void money(String raw) {
         String s = raw.replaceAll("§.", "").trim();
+        if (s.contains("paid") || s.contains("$")) lastPay = s;
         Matcher got = GOT.matcher(s), sent = SENT.matcher(s);
-        if (got.find()) earned += amount(got.group(1));
-        else if (sent.find()) spent += amount(sent.group(1));
+        if (got.find()) {
+            double v = amount(got.group(2));
+            earned += v;
+            if (joinMode != 1 && collecting() && Math.abs(v - price) < 0.001) join(got.group(1));
+        } else if (sent.find()) spent += amount(sent.group(1));
         else return;
         save();
     }
 
+    static boolean collecting() {
+        return (game == Game.WHEEL || game == Game.LAST || game.ordinal() >= Game.BALLOON.ordinal()) && nextStep == 0;
+    }
+
+    static void join(String name) {
+        if (!players.contains(name)) players.add(name);
+    }
+
     static double amount(String s) {
         s = s.trim().replace(",", "").replace("$", "").toUpperCase(Locale.ROOT);
-        if (!s.matches("\\d+(\\.\\d+)?[KMB]?\\.?")) return 0;
+        if (!s.matches("\\d+(\\.\\d+)?[KMBT]?\\.?")) return 0;
         if (s.endsWith(".")) s = s.substring(0, s.length() - 1);
-        int i = "KMB".indexOf(s.charAt(s.length() - 1));
+        int i = "KMBT".indexOf(s.charAt(s.length() - 1));
         if (i >= 0) s = s.substring(0, s.length() - 1);
         return Double.parseDouble(s) * Math.pow(1000, i + 1);
     }
 
     static String fmt(double v) {
-        String[] unit = {"", "K", "M", "B"};
+        String[] unit = {"", "K", "M", "B", "T"};
         double a = Math.abs(v);
         int i = 0;
-        while (a >= 1000 && i < 3) { a /= 1000; i++; }
+        while (a >= 1000 && i < 4) { a /= 1000; i++; }
         return (v < 0 ? "-$" : "$") + new java.text.DecimalFormat("0.##").format(a) + unit[i];
     }
 
@@ -109,8 +151,7 @@ public class Mod implements ClientModInitializer {
 
     static void chat(String user, String text) {
         String[] w = text.trim().split("\\s+");
-        if ((game == Game.WHEEL || game == Game.LAST || game.ordinal() >= Game.BALLOON.ordinal()) && nextStep == 0 && w.length == 2
-                && w[0].equalsIgnoreCase("!join") && !players.contains(w[1])) players.add(w[1]);
+        if (joinMode != 0 && collecting() && w.length == 2 && w[0].equalsIgnoreCase("!join")) join(w[1]);
         if ((game == Game.GUESS || game == Game.MATH) && text.trim().equals(String.valueOf(answer))) finish(user);
         if (game == Game.AUCTION && w.length == 2 && w[0].equalsIgnoreCase("!bid") && amount(w[1]) > bid) {
             bid = amount(w[1]);
@@ -172,11 +213,13 @@ public class Mod implements ClientModInitializer {
 
     static List<String> lines() {
         List<String> out = new ArrayList<>();
-        out.add("§aProfit today: " + fmt(earned - spent - tax));
-        out.add("§cTaxes lost: " + fmt(tax));
         switch (game) {
             case WHEEL, LAST, BALLOON, HOLD, RACE, DUCK, ROCKET, LAVA, BOMB, CHESTS -> {
-                out.add("§eType !join YourMinecraftName  (" + players.size() + " in) " + left(end));
+                String how = "/pay " + Minecraft.getInstance().getUser().getName() + " " + fmt(price).substring(1);
+                if (joinMode == 1) how = "!join YourName in Twitch chat";
+                if (joinMode == 2) how += " or !join YourName";
+                out.add("§eEnter: " + how);
+                out.add("§e" + players.size() + " joined  " + left(end));
                 if (game == Game.WHEEL && nextStep != 0 && !players.isEmpty())
                     out.add("§6§lSPINNING: " + players.get((int) (System.currentTimeMillis() / 120 % players.size())));
             }
@@ -222,7 +265,7 @@ public class Mod implements ClientModInitializer {
     }
 
     static void save() {
-        try { Files.writeString(FILE, String.join("\n", channel, day, "" + earned, "" + spent, "" + tax)); }
+        try { Files.writeString(FILE, String.join("\n", channel, day, "" + earned, "" + spent, "" + tax, "" + joinMode, "" + price, "" + hudPos)); }
         catch (Exception e) { System.err.println("streamersimple: " + e); }
     }
 
@@ -230,6 +273,11 @@ public class Mod implements ClientModInitializer {
         try {
             List<String> l = Files.readAllLines(FILE);
             channel = l.get(0);
+            if (l.size() > 7) {
+                joinMode = Integer.parseInt(l.get(5));
+                price = Double.parseDouble(l.get(6));
+                hudPos = Integer.parseInt(l.get(7));
+            }
             if (l.get(1).equals(day)) {
                 earned = Double.parseDouble(l.get(2));
                 spent = Double.parseDouble(l.get(3));
@@ -238,55 +286,121 @@ public class Mod implements ClientModInitializer {
         } catch (Exception e) { /* first launch */ }
     }
 
+    record Btn(int x, int y, int w, String label, int color, Runnable action) {
+        boolean over(double mx, double my) { return mx >= x && mx < x + w && my >= y && my < y + 18; }
+    }
+
     static class Menu extends Screen {
-        private EditBox chan, prizeBox, secs, taxBox;
+        private static int tab = 0;
+        private static final String[] TABS = {"Games", "Auction", "Entry", "Money", "Twitch"};
+        private static final int GOLD = 0xFFFFC233, DARK = 0xFF2A2A38, GREEN = 0xFF1F6F43, RED = 0xFF7A2630;
+        private final List<Btn> buttons = new ArrayList<>();
+        private EditBox first, second;
+        private String firstLabel = "", secondLabel = "";
+        private int px, py;
 
         Menu() { super(Component.literal("Streamer menu")); }
 
         @Override
         protected void init() {
-            chan = box(0, "Twitch channel", channel);
-            prizeBox = box(1, "Prize or item", prize);
-            secs = box(2, "Seconds", "" + seconds);
-            taxBox = box(3, "Tax paid (like 50k)", "");
-            button(4, 0, "Connect Twitch", () -> { channel = chan.getValue().trim(); save(); connect(); });
-            button(4, 1, "Add tax", () -> { tax += amount(taxBox.getValue()); save(); });
-            button(4, 2, "Timer", () -> { read(); timerEnd = System.currentTimeMillis() + seconds * 1000L; onClose(); });
-            button(5, 0, "Spin Wheel", () -> play(Game.WHEEL));
-            button(5, 1, "Last Standing", () -> play(Game.LAST));
-            button(5, 2, "Number Guess", () -> play(Game.GUESS));
-            button(6, 0, "Math Race", () -> play(Game.MATH));
-            button(6, 1, "Auction", () -> play(Game.AUCTION));
-            button(6, 2, "Balloon Pop", () -> play(Game.BALLOON));
-            button(7, 0, "Balloon Hold", () -> play(Game.HOLD));
-            button(7, 1, "Horse Race", () -> play(Game.RACE));
-            button(7, 2, "Duck Race", () -> play(Game.DUCK));
-            button(8, 0, "Rocket Race", () -> play(Game.ROCKET));
-            button(8, 1, "Floor is Lava", () -> play(Game.LAVA));
-            button(8, 2, "Bomb Pass", () -> play(Game.BOMB));
-            button(9, 0, "Treasure Chests", () -> play(Game.CHESTS));
-            button(9, 1, "Stop all", () -> { game = Game.NONE; result = ""; timerEnd = 0; onClose(); });
+            buttons.clear();
+            first = second = null;
+            px = width / 2 - 180;
+            py = height / 2 - 116;
+            for (int i = 0; i < TABS.length; i++) {
+                int t = i;
+                buttons.add(new Btn(px + 6, py + 28 + i * 22, 80, TABS[i], t == tab ? 0xFF8A6A12 : DARK,
+                        () -> { read(); tab = t; rebuildWidgets(); }));
+            }
+            buttons.add(new Btn(px + 300, py + 4, 54, "Close", RED, this::onClose));
+            int cx = px + 98;
+            if (tab == 0) {
+                fields("Prize", prize, "Seconds", "" + seconds);
+                String[] names = {"Spin Wheel", "Last Standing", "Balloon Pop", "Balloon Hold", "Horse Race", "Duck Race",
+                        "Rocket Race", "Floor is Lava", "Bomb Pass", "Treasure Chests", "Guess (Twitch)", "Math (Twitch)"};
+                Game[] games = {Game.WHEEL, Game.LAST, Game.BALLOON, Game.HOLD, Game.RACE, Game.DUCK,
+                        Game.ROCKET, Game.LAVA, Game.BOMB, Game.CHESTS, Game.GUESS, Game.MATH};
+                for (int i = 0; i < games.length; i++) {
+                    Game g = games[i];
+                    buttons.add(new Btn(cx + i % 2 * 129, py + 76 + i / 2 * 21, 125, names[i], DARK, () -> play(g)));
+                }
+                buttons.add(new Btn(cx, py + 206, 254, "Stop all", RED, () -> { game = Game.NONE; result = ""; timerEnd = 0; onClose(); }));
+            } else if (tab == 1) {
+                fields("Item", prize, "Seconds", "" + seconds);
+                buttons.add(new Btn(cx, py + 76, 254, "Start auction (Twitch !bid)", GREEN, () -> play(Game.AUCTION)));
+                buttons.add(new Btn(cx, py + 98, 254, "Start timer", DARK, () -> { read(); timerEnd = System.currentTimeMillis() + seconds * 1000L; onClose(); }));
+            } else if (tab == 2) {
+                fields("Price", fmt(price).substring(1), null, null);
+                String[] modes = {"Pay me", "Twitch chat", "Pay or Twitch"};
+                buttons.add(new Btn(cx, py + 76, 254, "Join by: " + modes[joinMode], GREEN, () -> { read(); joinMode = (joinMode + 1) % 3; save(); rebuildWidgets(); }));
+                buttons.add(new Btn(cx, py + 98, 254, "Save price", DARK, () -> { read(); rebuildWidgets(); }));
+            } else if (tab == 3) {
+                fields("Tax", "", null, null);
+                buttons.add(new Btn(cx, py + 76, 254, "Add tax", GREEN, () -> { tax += amount(first.getValue()); save(); first.setValue(""); }));
+                buttons.add(new Btn(cx, py + 98, 254, "Move profit boxes", DARK, () -> { hudPos = (hudPos + 1) % 4; save(); }));
+                buttons.add(new Btn(cx, py + 120, 254, "Reset today", RED, () -> { earned = spent = tax = 0; save(); }));
+            } else {
+                fields("Channel", channel, null, null);
+                buttons.add(new Btn(cx, py + 76, 254, "Connect Twitch", 0xFF5B3A99, () -> { read(); connect(); }));
+            }
         }
 
-        private EditBox box(int row, String label, String value) {
-            EditBox b = new EditBox(font, width / 2 - 100, 4 + row * 22, 200, 20, Component.literal(label));
-            b.setHint(Component.literal(label));
-            b.setValue(value);
-            return addRenderableWidget(b);
+        private void fields(String a, String av, String b, String bv) {
+            firstLabel = a;
+            first = box(28, a, av);
+            secondLabel = b == null ? "" : b;
+            if (b != null) second = box(50, b, bv);
         }
 
-        private void button(int row, int col, String label, Runnable action) {
-            addRenderableWidget(Button.builder(Component.literal(label), b -> action.run())
-                    .bounds(width / 2 - 151 + col * 102, 4 + row * 22, 98, 20).build());
+        private EditBox box(int dy, String label, String value) {
+            EditBox e = new EditBox(font, px + 150, py + dy, 202, 18, Component.literal(label));
+            e.setValue(value);
+            return addRenderableWidget(e);
         }
 
         private void read() {
-            prize = prizeBox.getValue();
-            try { seconds = Math.max(5, Integer.parseInt(secs.getValue().trim())); }
-            catch (NumberFormatException e) { seconds = 60; }
+            if (tab <= 1) {
+                prize = first.getValue();
+                try { seconds = Math.max(5, Integer.parseInt(second.getValue().trim())); }
+                catch (NumberFormatException e) { seconds = 60; }
+            } else if (tab == 2) {
+                double v = amount(first.getValue());
+                if (v > 0) price = v;
+                save();
+            } else if (tab == 4) {
+                channel = first.getValue().trim();
+                save();
+            }
         }
 
         private void play(Game g) { read(); start(g); onClose(); }
+
+        @Override
+        public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta) {
+            g.fill(px - 2, py - 2, px + 362, py + 234, GOLD);
+            g.fill(px, py, px + 360, py + 232, 0xF2161620);
+            g.fill(px + 92, py + 24, px + 93, py + 228, GOLD);
+            g.text(font, "TURTLE DROPZ", px + 8, py + 9, GOLD, true);
+            g.text(font, firstLabel, px + 98, py + 33, 0xFFFFFFFF, true);
+            g.text(font, secondLabel, px + 98, py + 55, 0xFFFFFFFF, true);
+            if (tab == 3) {
+                g.text(font, "Last payment message seen:", px + 98, py + 150, 0xFFAAAAAA, true);
+                g.text(font, font.plainSubstrByWidth(lastPay, 254), px + 98, py + 163, 0xFFFFFFFF, true);
+            }
+            for (Btn b : buttons) {
+                g.fill(b.x(), b.y(), b.x() + b.w(), b.y() + 18, b.color());
+                if (b.over(mouseX, mouseY)) g.fill(b.x(), b.y(), b.x() + b.w(), b.y() + 18, 0x40FFFFFF);
+                g.centeredText(font, b.label(), b.x() + b.w() / 2, b.y() + 5, 0xFFFFFFFF);
+            }
+            super.extractRenderState(g, mouseX, mouseY, delta);
+        }
+
+        @Override
+        public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+            for (Btn b : new ArrayList<>(buttons))
+                if (b.over(event.x(), event.y())) { b.action().run(); return true; }
+            return super.mouseClicked(event, doubleClick);
+        }
 
         @Override
         public boolean isPauseScreen() { return false; }
