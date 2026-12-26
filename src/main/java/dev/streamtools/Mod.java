@@ -96,6 +96,45 @@ public class Mod implements ClientModInitializer {
         if (p != null) p.playSound(event, 1f, pitch);
     }
 
+    static final float[] bs = {1, 1, 1, 1, 1};
+    static final Map<java.lang.reflect.Field, Object> screenText = new HashMap<>();
+    static String lastScreen = "";
+    static long lastScreenAt;
+
+    static void scan(Object target, int depth) {
+        for (Class<?> c = target.getClass(); c != null && c != Object.class; c = c.getSuperclass())
+            for (var f : c.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                Class<?> type = f.getType();
+                boolean text = Component.class.isAssignableFrom(type);
+                boolean inner = depth < 1 && type.getName().startsWith("net.minecraft.client.gui")
+                        && !Screen.class.isAssignableFrom(type) && !type.getSimpleName().contains("Chat");
+                if (!text && !inner) continue;
+                try {
+                    f.setAccessible(true);
+                    Object value = f.get(target);
+                    if (value == null) continue;
+                    if (inner) scan(value, depth + 1);
+                    else if (screenText.put(f, value) != value) screenSale(((Component) value).getString());
+                } catch (Exception e) { /* field not readable */ }
+            }
+    }
+
+    static void screenSale(String raw) {
+        String text = raw.replaceAll("§.", "").trim();
+        if (!text.contains("$")) return;
+        long now = System.currentTimeMillis();
+        boolean repeat = text.equals(lastScreen) && now - lastScreenAt < 5000
+                || raw.equals(lastRaw) && now - lastAt < 5000;
+        lastScreen = text;
+        lastScreenAt = now;
+        if (repeat || GOT.matcher(text).find() || SENT.matcher(text).find()) return;
+        seen.add(0, "[screen] " + text);
+        if (seen.size() > 5) seen.remove(5);
+        Matcher m = INCOME.matcher(text);
+        if (!paused && m.find()) { earned += amount(m.group(1)); save(); }
+    }
+
     // screen boxes: profit, taxes, minigame, timer, top payers (positions are fractions of the screen)
     static final String[] BOXES = {"Profit", "Taxes", "Minigame", "Timer", "Top payers"};
     static final float[] bx = {0.01f, 0.01f, 0.01f, 0.45f, 0.8f}, by = {0.3f, 0.45f, 0.6f, 0.03f, 0.3f};
@@ -116,6 +155,7 @@ public class Mod implements ClientModInitializer {
                 else resetAsked = System.currentTimeMillis();
             }
             tick();
+            scan(mc.gui, 0);
         });
         ClientReceiveMessageEvents.ALLOW_GAME.register((msg, overlay) -> {
             String raw = msg.getString();
@@ -152,7 +192,7 @@ public class Mod implements ClientModInitializer {
         int shownJoins = Math.min(3, players.size());
         int w = Math.max(160, Math.max(font.width(how), font.width(head + prize)) + 22);
         int h = 58 + shownJoins * 11;
-        float size = boxSize / 100f;
+        float size = boxSize / 100f * bs[2];
         bw[2] = (int) (w * size);
         bh[2] = (int) (h * size);
         g.pose().pushMatrix();
@@ -232,7 +272,7 @@ public class Mod implements ClientModInitializer {
         int h = 17 + (value != null ? 20 : 0) + rows.size() * 11 + (progress >= 0 ? 5 : 0);
         boolean icon = i == 2 && game == Game.AUCTION;
         if (icon) h += 34;
-        float size = boxSize / 100f;
+        float size = boxSize / 100f * bs[i];
         bw[i] = (int) (w * size);
         bh[i] = (int) (h * size);
         int px = Math.max(0, Math.min(g.guiWidth() - bw[i], (int) (bx[i] * g.guiWidth())));
@@ -430,18 +470,7 @@ public class Mod implements ClientModInitializer {
         switch (game) {
             case AUCTION -> finish(bidder);
             case GUESS, MATH -> { say("§7The answer was " + answer); finish(null); }
-            case WHEEL -> {
-                if (nextStep == 0) nextStep = now + 5000;
-                else if (now >= nextStep) finish(players.isEmpty() ? null : players.get(RANDOM.nextInt(players.size())));
-            }
-            case LAST -> {
-                if (players.size() <= 1) finish(players.isEmpty() ? null : players.get(0));
-                else if (now >= nextStep) {
-                    status = players.remove(RANDOM.nextInt(players.size())) + " is OUT!";
-                    nextStep = now + Math.max(300, Math.min(2000, 30_000 / players.size()));
-                }
-            }
-            case BALLOON, HOLD, RACE, DUCK, ROCKET, LAVA, BOMB, CHESTS -> {
+            case WHEEL, LAST, BALLOON, HOLD, RACE, DUCK, ROCKET, LAVA, BOMB, CHESTS -> {
                 if (players.isEmpty()) { finish(null); return; }
                 // shuffle first, so the winner (index 0) is a fair pick from everyone who joined
                 List<String> order = new ArrayList<>(players);
@@ -522,7 +551,7 @@ public class Mod implements ClientModInitializer {
                 {"size", "" + boxSize}, {"racers", "" + racers}, {"winSound", "" + winSound}, {"paySound", "" + paySound},
                 {"confetti", "" + confetti}, {"bars", "" + bars}, {"menuName", menuName}, {"winText", winText}};
         for (String[] v : values) p.setProperty(v[0], v[1]);
-        for (int i = 0; i < BOXES.length; i++) p.setProperty("box" + i, bx[i] + "," + by[i] + "," + shown[i]);
+        for (int i = 0; i < BOXES.length; i++) p.setProperty("box" + i, bx[i] + "," + by[i] + "," + shown[i] + "," + bs[i]);
         try (var out = Files.newBufferedWriter(FILE)) { p.store(out, null); }
         catch (Exception e) { System.err.println("streamersimple: " + e); }
     }
@@ -549,7 +578,7 @@ public class Mod implements ClientModInitializer {
             theme = (int) num(p, "theme", 0);
             opacity = (int) num(p, "opacity", 80);
             boxSize = (int) num(p, "size", 100);
-            racers = (int) num(p, "racers", 8);
+            racers = Math.min(8, (int) num(p, "racers", 8));
             winSound = Boolean.parseBoolean(p.getProperty("winSound", "true"));
             paySound = Boolean.parseBoolean(p.getProperty("paySound", "false"));
             confetti = Boolean.parseBoolean(p.getProperty("confetti", "true"));
@@ -561,6 +590,7 @@ public class Mod implements ClientModInitializer {
                 bx[i] = Float.parseFloat(v[0]);
                 by[i] = Float.parseFloat(v[1]);
                 shown[i] = Boolean.parseBoolean(v[2]);
+                if (v.length > 3) bs[i] = Float.parseFloat(v[3]);
             }
             if (day.equals(p.getProperty("day"))) {
                 earned = num(p, "earned", 0);
@@ -664,7 +694,7 @@ public class Mod implements ClientModInitializer {
             } else if (tab == 8) {
                 option(0, "Confetti: " + onOff(confetti), () -> confetti = !confetti);
                 option(1, "Cinema bars: " + onOff(bars), () -> bars = !bars);
-                option(2, "Racers on screen: " + racers, () -> racers = racers >= 12 ? 4 : racers + 2);
+                option(2, "Racers on screen: " + racers, () -> racers = racers >= 8 ? 4 : racers + 2);
             } else {
                 field("Winner text", winText);
                 button(0, "Save ({name} and {prize} get filled in)", GREEN, () -> { read(); rebuildWidgets(); });
@@ -786,10 +816,9 @@ public class Mod implements ClientModInitializer {
                 case GUESS -> "Twitch guesses 1-100"; default -> "Twitch solves maths";
             };
             g.centeredText(font, about, x + 73, y + 100, 0xFFFFFFFF);
-            if (previewGame == Game.WHEEL || previewGame == Game.LAST || previewGame == Game.GUESS || previewGame == Game.MATH) {
-                String[] demo = {"Alex", "Steve", "Turtle", "You"};
+            if (previewGame == Game.GUESS || previewGame == Game.MATH) {
                 g.fill(x, y, x + 146, y + 92, 0xFF24243A);
-                String big = previewGame == Game.GUESS ? "1 - 100 ?" : previewGame == Game.MATH ? "7 x 8 + 3 ?" : demo[(int) (now / 150 % 4)];
+                String big = previewGame == Game.GUESS ? "1 - 100 ?" : "7 x 8 + 3 ?";
                 g.centeredText(font, big, x + 73, y + 42, accent());
                 return;
             }
@@ -915,7 +944,7 @@ public class Mod implements ClientModInitializer {
                 g.fill(x, y, x + 10, y + 10, shown[i] ? 0xFF2ECC71 : 0xFFE74C3C);
                 if (!shown[i]) g.text(font, "hidden", left(i) + bw[i] + 3, y, 0xFFE74C3C, true);
             }
-            g.centeredText(font, "Hold and drag a box to move it. Green/red square = show/hide. Esc = done.", width / 2, height - 20, 0xFFFFFFFF);
+            g.centeredText(font, "Drag to move, scroll to resize. Green/red square = show/hide. Esc = done.", width / 2, height - 20, 0xFFFFFFFF);
         }
 
         @Override
@@ -925,6 +954,18 @@ public class Mod implements ClientModInitializer {
                 if (dx < 0 || dy < 0 || dx >= bw[i] || dy >= bh[i]) continue;
                 if (dx >= bw[i] - 13 && dy < 13) shown[i] = !shown[i];
                 else { held = i; grabX = dx; grabY = dy; }
+                return true;
+            }
+            return false;
+        }
+
+        @Override
+        public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+            for (int i = 0; i < BOXES.length; i++) {
+                double dx = mouseX - left(i), dy = mouseY - top(i);
+                if (dx < 0 || dy < 0 || dx >= bw[i] || dy >= bh[i]) continue;
+                bs[i] = Math.max(0.5f, Math.min(3f, bs[i] + (float) Math.signum(scrollY) * 0.1f));
+                save();
                 return true;
             }
             return false;
@@ -970,7 +1011,7 @@ public class Mod implements ClientModInitializer {
             return t > 0 ? t * 10 / gameSeconds : t;
         }
 
-        private boolean elimination() { return type != Game.RACE && type != Game.DUCK && type != Game.ROCKET; }
+        private boolean elimination() { return type != Game.RACE && type != Game.DUCK && type != Game.ROCKET && type != Game.WHEEL; }
 
         private double outTime(int rank) { return 10 - (rank - 1) * 8.0 / Math.max(1, lanes.size() - 1); }
 
@@ -1004,7 +1045,6 @@ public class Mod implements ClientModInitializer {
             }
             String banner = "";
             if (t >= 0 && t < 0.8) banner = "GO!";
-            else if (elimination() && t >= 0 && t < 10) banner = news.isEmpty() ? (n - outs) + " LEFT" : news;
             else if (!elimination() && t > 1 && t < 6.5) banner = "WHO WILL WIN?";
             else if (!elimination() && t >= 6.5 && t < 10) banner = "FINAL STRETCH!";
             if (!banner.isEmpty()) {
@@ -1012,8 +1052,20 @@ public class Mod implements ClientModInitializer {
                 g.pose().translate(width / 2f, 48);
                 float pulse = 3 + (float) Math.abs(Math.sin(System.currentTimeMillis() / 160.0)) * 0.4f;
                 g.pose().scale(pulse, pulse);
-                g.centeredText(font, banner, 0, 0, banner.startsWith("OUT") ? 0xFFFF5555 : 0xFFFFFF55);
+                g.centeredText(font, banner, 0, 0, 0xFFFFFF55);
                 g.pose().popMatrix();
+            }
+            if (elimination()) {
+                int row = 0;
+                for (int rank = n - 1; rank > 0; rank--) {
+                    double age = t - outTime(rank);
+                    if (age < 0 || age > 10.0 / gameSeconds) continue;
+                    String note = ranked.get(rank) + " is out";
+                    int nx = width - font.width(note) - 16, ny = 66 + row++ * 14;
+                    rounded(g, nx - 5, ny - 3, font.width(note) + 10, 13, 0xBB000000);
+                    g.text(font, note, nx, ny, 0xFFFF7777, true);
+                }
+                if (t >= 0 && t < 10) g.text(font, (n - outs) + " left", width - 60, 50, 0xFFFFFFFF, true);
             }
             g.pose().popMatrix();
             if (t >= 10.5) reveal();
@@ -1025,7 +1077,7 @@ public class Mod implements ClientModInitializer {
             int n = lanes.size();
             int sky = switch (type) {
                 case RACE -> 0xFF2E7D32; case DUCK -> 0xFF1565C0; case ROCKET -> 0xFF0B0B2A;
-                case LAVA -> 0xFF3B1F1F; case CHESTS -> 0xFF4E342E; default -> 0xFF87CEEB; };
+                case LAVA -> 0xFF3B1F1F; case WHEEL -> 0xFF3A1C5E; case LAST -> 0xFF3B4658; case CHESTS -> 0xFF4E342E; default -> 0xFF87CEEB; };
             g.fillGradient(0, 0, width, height, sky, (sky & 0xFFFEFEFE) >>> 1 | 0xFF000000);
             if (type == Game.ROCKET) for (int i = 0; i < 90; i++) g.fill((i * 137) % width, (i * 71) % height, (i * 137) % width + 2, (i * 71) % height + 2, 0x99FFFFFF);
             if (type == Game.BALLOON || type == Game.HOLD) for (int i = 0; i < 6; i++) {
@@ -1037,8 +1089,8 @@ public class Mod implements ClientModInitializer {
                 int lane = 34 + i * (height - 68) / n - 18;
                 for (int dash = 0; dash < width; dash += 34) g.fill(dash, lane, dash + 18, lane + 2, 0x55FFFFFF);
             }
-            for (int i = 0; i < n; i++) {
-                int rank = ranked.indexOf(lanes.get(i)), color = COLORS[i];
+            for (int i = 0; type != Game.WHEEL && i < n; i++) {
+                int rank = ranked.indexOf(lanes.get(i)), color = COLORS[i % 8];
                 String name = lanes.get(i);
                 // enlarge each racer / player around its own spot
                 double q0 = x / (10 + rank * 0.35);
@@ -1110,6 +1162,14 @@ public class Mod implements ClientModInitializer {
                         g.fill(cx - 2, py + 2, cx + 2, py + 8, 0xFFFFD700);
                         if (gone) g.centeredText(font, "empty", cx, py - 28, 0xFFFFFFFF);
                         else if (rank == 0 && t >= 10) g.centeredText(font, "GOLD!", cx, py - 28, 0xFFFFD700);
+                    } else if (type == Game.LAST) {
+                        int py = height / 2;
+                        if (gone) g.fill(cx - 12, py + 8, cx + 12, py + 12, 0xFF222222);
+                        else {
+                            g.fill(cx - 5, py - 14, cx + 5, py + 12, color);
+                            g.fill(cx - 4, py - 22, cx + 4, py - 15, 0xFFFFCC99);
+                        }
+                        g.fill(cx - 14, py + 12, cx + 14, py + 18, 0xFF777777);
                     } else if (type == Game.HOLD) {
                         feet += gone ? (int) ((t - out) * (t - out) * 250) : (int) (Math.sin(x * 2 + i) * 5);
                         g.fill(cx - 4, feet - 20, cx + 4, feet, color);
@@ -1122,7 +1182,7 @@ public class Mod implements ClientModInitializer {
                         }
                         g.fill(cx, cy + r, cx + 1, cy + r + 18, 0xFFFFFFFF);
                     } else if (type == Game.BALLOON) g.centeredText(font, "POP!", cx, cy, 0xFFFF0000);
-                    if (!gone && type != Game.BOMB && type != Game.CHESTS && type != Game.LAVA)
+                    if (!gone && type != Game.BOMB && type != Game.CHESTS && type != Game.LAVA && type != Game.LAST)
                         g.fill(cx - r / 2, cy - r / 2, cx - r / 4, cy - r / 4, 0x99FFFFFF);
                     g.centeredText(font, name, cx, height / 2 + 55 + (i % 2) * 11, gone ? 0xFF777777 : 0xFFFFFFFF);
                 }
@@ -1139,6 +1199,7 @@ public class Mod implements ClientModInitializer {
                 g.fill(bx - 14, height / 2 - 64, bx + 14, height / 2 - 36, 0xFF111111);
                 g.fill(bx, height / 2 - 76, bx + 4, height / 2 - 64, 0xFFFF9800);
             }
+            effects(g, width, height, t);
             // cinema bars slide in
             int bar = bars ? (int) Math.min(30, (t + 3) * 40) : 0;
             g.fill(0, 0, width, bar, 0xFF000000);
@@ -1146,7 +1207,7 @@ public class Mod implements ClientModInitializer {
             String heading = switch (type) {
                 case BALLOON -> "LAST TO POP"; case HOLD -> "HOLD THE BALLOON"; case RACE -> "HORSE RACE";
                 case DUCK -> "DUCK RACE"; case ROCKET -> "ROCKET RACE"; case LAVA -> "FLOOR IS LAVA";
-                case BOMB -> "BOMB PASS"; default -> "TREASURE CHESTS"; };
+                case BOMB -> "BOMB PASS"; case WHEEL -> "SPIN WHEEL"; case LAST -> "LAST STANDING"; default -> "TREASURE CHESTS"; };
             rounded(g, width / 2 - 150, 4, 300, 22, 0xDD12121C);
             g.fill(width / 2 - 140, 23, width / 2 + 140, 25, accent());
             g.centeredText(font, heading + " - " + prize, width / 2, 10, accent());
@@ -1164,6 +1225,143 @@ public class Mod implements ClientModInitializer {
                 }
             }
             if (t >= 0 && t < 10) g.fill(20, height - 14, 20 + (int) ((width - 40) * (1 - t / 10)), height - 8, accent());
+        }
+
+        private static void disc(GuiGraphicsExtractor g, int cx, int cy, int r, int color) {
+            for (int dy = -r; dy <= r; dy += 2) {
+                int w = (int) Math.sqrt(r * r - dy * dy);
+                g.fill(cx - w, cy + dy, cx + w, cy + dy + 2, color);
+            }
+        }
+
+        private static void bird(GuiGraphicsExtractor g, int x, int y, int dir, double phase, int color) {
+            int flap = (int) (Math.sin(phase) * 9);
+            disc(g, x, y, 8, color);
+            disc(g, x + dir * 9, y - 4, 5, color);
+            g.fill(x + dir * 13 - 3, y - 4, x + dir * 13 + 4, y - 1, 0xFFFF9800);
+            g.fill(x + dir * 10, y - 6, x + dir * 10 + 2, y - 4, 0xFF000000);
+            g.fill(x - 7, Math.min(y, y - flap) - 1, x + 3, Math.max(y, y - flap) + 1, 0xDD333333);
+        }
+
+        private static void bolt(GuiGraphicsExtractor g, int x, int bottom) {
+            for (int y = 0; y < bottom; y += 14) {
+                int bend = (y / 14) % 2 == 0 ? 7 : -7;
+                g.fill(x + bend - 3, y, x + bend + 3, y + 15, 0xFFFFFF66);
+                g.fill(x + bend - 1, y, x + bend + 1, y + 15, 0xFFFFFFFF);
+            }
+        }
+
+        private void effects(GuiGraphicsExtractor g, int width, int height, double t) {
+            var font = Minecraft.getInstance().font;
+            int n = lanes.size(), mid = height / 2;
+            double clock = System.currentTimeMillis() / 1000.0;
+            if (type == Game.WHEEL) {
+                double p = Math.max(0, Math.min(1, t / 10));
+                double offset = n * 7 * (1 - Math.pow(1 - p, 3));
+                for (int k = -4; k <= 4; k++) {
+                    int index = (int) Math.floor(offset) + k;
+                    int cx = width / 2 + (int) ((index - offset) * 150), who = Math.floorMod(index, n);
+                    boolean centre = Math.abs(cx - width / 2) < 75;
+                    rounded(g, cx - 70, mid - 50, 140, 100, centre ? 0xFFFFD700 : 0xFF222233);
+                    rounded(g, cx - 66, mid - 46, 132, 92, COLORS[who % 8]);
+                    g.centeredText(font, ranked.get(who), cx, mid - 4, 0xFFFFFFFF);
+                }
+                for (int k = 0; k < 16; k += 2) g.fill(width / 2 - 16 + k, mid - 70 + k, width / 2 + 16 - k, mid - 68 + k, 0xFFFF3333);
+                for (int k = 0; k < 24; k++)
+                    disc(g, 20 + k * (width - 40) / 23, mid + 75, 5, ((int) (clock * 8) + k) % 2 == 0 ? 0xFFFFEE55 : 0xFF665522);
+            }
+            if (type == Game.BALLOON || type == Game.HOLD) {
+                int target = type == Game.BALLOON ? mid - 20 : mid - 40;
+                for (int k = 0; k < 3; k++)
+                    bird(g, (int) ((clock * (60 + k * 25) + k * 300) % (width + 80)) - 40, 50 + k * 34, 1, clock * 12 + k, 0xFF555577);
+                for (int i = 0; i < n; i++) {
+                    int rank = ranked.indexOf(lanes.get(i));
+                    if (rank == 0) continue;
+                    double d = t - outTime(rank);
+                    int cx = (i * 2 + 1) * width / (n * 2), dir = i % 2 == 0 ? 1 : -1, from = dir == 1 ? -60 : width + 60;
+                    if (d > -1.3 && d <= 0) {
+                        double p = 1 + d / 1.3;
+                        bird(g, (int) (from + (cx - dir * 14 - from) * p), (int) (40 + (target - 40) * p * p), dir, clock * 18, 0xFFB03030);
+                    } else if (d > 0 && d < 1.2) {
+                        bird(g, cx + (int) (dir * d * 320), target - (int) (d * 180), dir, clock * 18, 0xFFB03030);
+                        for (int k = 0; k < 8; k++)
+                            g.fill(cx + (int) (Math.cos(k * 0.785) * d * 60), target + (int) (Math.sin(k * 0.785) * d * 60 + d * d * 90),
+                                    cx + (int) (Math.cos(k * 0.785) * d * 60) + 7, target + (int) (Math.sin(k * 0.785) * d * 60 + d * d * 90) + 4, COLORS[i % 8]);
+                    }
+                }
+            }
+            if (type == Game.LAVA || type == Game.LAST || type == Game.CHESTS || type == Game.BOMB) {
+                for (int i = 0; i < n; i++) {
+                    int rank = ranked.indexOf(lanes.get(i));
+                    if (rank == 0) continue;
+                    double d = t - outTime(rank);
+                    int cx = (i * 2 + 1) * width / (n * 2);
+                    if (type == Game.LAVA && d > -0.9 && d < 0) {
+                        int y = (int) ((1 + d / 0.9) * (mid + 10));
+                        for (int k = 4; k >= 0; k--) disc(g, cx, y - k * 11, 14 - k * 2, k == 0 ? 0xFFFF5500 : 0x99FFAA00);
+                    }
+                    if (type == Game.LAST && d > -0.1 && d < 0.35) {
+                        g.fill(0, 0, width, height, 0x33FFFFFF);
+                        bolt(g, cx, mid + 20);
+                    }
+                    if (type == Game.CHESTS && d > -0.7 && d < 0.25) {
+                        int y = mid - 45 - (int) (Math.max(0, -d) * 200);
+                        g.fill(cx - 3, y - 45, cx + 3, y, 0xFF8B5A2B);
+                        g.fill(cx - 18, y - 4, cx + 18, y + 18, 0xFF9E9E9E);
+                    }
+                    if (type == Game.BOMB && d > 0 && d < 0.45) {
+                        disc(g, cx, mid + 5, (int) (d * 130), 0xAAFF6A00);
+                        disc(g, cx, mid + 5, (int) (d * 70), 0xCCFFEE55);
+                    }
+                }
+            }
+            if (type == Game.LAVA) for (int k = 0; k < 40; k++) {
+                double rise = (clock * (0.3 + k % 5 * 0.1) + k * 0.37) % 1;
+                disc(g, (k * 97) % width, height - (int) (rise * 120), 3 + k % 4, rise < 0.5 ? 0xCCFF7700 : 0x66FFAA00);
+            }
+            if (type == Game.LAST) for (int k = 0; k < 90; k++) {
+                int y = (int) ((clock * 500 + k * 53) % height), x = (k * 89) % width;
+                g.fill(x, y, x + 1, y + 9, 0x8899CCFF);
+            }
+            if (type == Game.RACE) {
+                for (int i = 0; i < n; i++) {
+                    int y = 34 + i * (height - 68) / n;
+                    double q = x0(t, i), pos = q + 0.04 * Math.sin(Math.max(0, Math.min(10, t)) * 3 + i * 2) * (1 - q);
+                    int hx = 10 + (int) (Math.max(0, pos) * (width - 70));
+                    for (int f = 1; f <= 2; f++) {
+                        int fx = f * width / 3;
+                        g.fill(fx, y + 8, fx + 4, y + 30, 0xFFEEEEEE);
+                        g.fill(fx - 8, y + 14, fx + 12, y + 17, 0xFFEEEEEE);
+                    }
+                    if (t > 0 && t < 10) for (int k = 1; k < 5; k++) disc(g, hx - 12 - k * 11, y + 24 - (int) (Math.sin(clock * 9 + k) * 3), 7 - k, 0x88C2A06B);
+                }
+                for (int k = 0; k < 2; k++) bird(g, (int) ((clock * 90 + k * 400) % (width + 80)) - 40, 40 + k * 20, 1, clock * 12 + k, 0xFF444444);
+            }
+            if (type == Game.DUCK) {
+                for (int i = 0; i < n; i++)
+                    for (int wx = 0; wx < width; wx += 26)
+                        g.fill(wx, 34 + i * (height - 68) / n + 24 + (int) (Math.sin(clock * 3 + wx / 40.0 + i) * 3), wx + 16,
+                                34 + i * (height - 68) / n + 27 + (int) (Math.sin(clock * 3 + wx / 40.0 + i) * 3), 0x8864B5F6);
+                int fin = (int) ((clock * 70) % (width + 100)) - 50;
+                for (int k = 0; k < 24; k += 2) g.fill(fin + k / 2, height - 60 + k, fin + k + 6, height - 58 + k, 0xFF607D8B);
+                double jump = (clock * 0.6) % 1;
+                int fx = (int) ((Math.floor(clock * 0.6) * 271) % (width - 100)) + 40, fy = height - 40 - (int) (Math.sin(jump * Math.PI) * 150);
+                disc(g, fx + (int) (jump * 70), fy, 9, 0xFFFF8A65);
+            }
+            if (type == Game.ROCKET) {
+                disc(g, width - 90, 90, 40, 0xFFB39DDB);
+                disc(g, width - 104, 80, 9, 0xFF9575CD);
+                for (int k = 0; k < 9; k++) {
+                    int y = (int) ((clock * (50 + k * 9) + k * 131) % (height + 60)) - 30;
+                    disc(g, (k * 211) % width, y, 6 + k % 3 * 4, 0xCC8D6E63);
+                }
+                int comet = (int) ((clock * 260) % (width + 600));
+                for (int k = 0; k < 8; k++) disc(g, width - comet + k * 12, 60 + comet / 5 - k * 3, 8 - k, 0xAAFFF59D);
+            }
+        }
+
+        private double x0(double t, int lane) {
+            return Math.max(0, Math.min(10, t)) / (10 + ranked.indexOf(lanes.get(lane)) * 0.35);
         }
 
         // closes by itself, the winner is in chat
