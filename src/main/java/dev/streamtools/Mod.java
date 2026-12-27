@@ -634,7 +634,22 @@ public class Mod implements ClientModInitializer {
     // ---- confirm menu before /pay goes out
     static boolean payConfirm = true;
     static double payMin = 0;
-    static int payColor = 1, paySize = 100;
+    static int payColor = 6, paySize = 100;
+
+    static String payColorName() {
+        return Math.floorMod(payColor, THEMES.length + 1) == THEMES.length ? "Changing" : THEME_NAMES[Math.floorMod(payColor, THEMES.length + 1)];
+    }
+
+    // blends smoothly from one theme colour to the next
+    static int shifting(long offset) {
+        long now = System.currentTimeMillis() + offset;
+        int from = THEMES[(int) (now / 900 % THEMES.length)], to = THEMES[(int) ((now / 900 + 1) % THEMES.length)];
+        float mix = now % 900 / 900f;
+        int out = 0xFF000000;
+        for (int shift = 0; shift <= 16; shift += 8)
+            out |= (int) (((from >> shift) & 255) * (1 - mix) + ((to >> shift) & 255) * mix) << shift;
+        return out;
+    }
     static String pendingPay, approvedPay;
 
     static boolean allowCommand(String command) {
@@ -662,12 +677,23 @@ public class Mod implements ClientModInitializer {
 
         @Override
         public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta) {
-            int color = THEMES[Math.floorMod(payColor, THEMES.length)];
+            boolean changing = Math.floorMod(payColor, THEMES.length + 1) == THEMES.length;
+            int color = changing ? shifting(0) : THEMES[Math.floorMod(payColor, THEMES.length + 1)];
+            long now = System.currentTimeMillis();
             g.pose().pushMatrix();
             g.pose().translate(width / 2f, height / 2f);
             g.pose().scale(paySize / 100f, paySize / 100f);
             rounded(g, -112, -72, 224, 144, color);
             rounded(g, -110, -70, 220, 140, 0xF5181A2A);
+            g.fillGradient(-110, -70, 110, 70, (color & 0x00FFFFFF) | 0x60000000,
+                    ((changing ? shifting(1800) : color) & 0x00FFFFFF) | 0x20000000);
+            for (int k = 0; k < 60; k++) {
+                // little lights running round the edge
+                int at = (int) ((k * 12 + now / 12) % 720);
+                int x = at < 220 ? at - 110 : at < 360 ? 110 : at < 580 ? 110 - (at - 360) : -112;
+                int y = at < 220 ? -72 : at < 360 ? at - 290 : at < 580 ? 70 : 70 - (at - 580);
+                g.fill(x, y, x + 3, y + 3, changing ? shifting(k * 90L) : k % 2 == 0 ? 0xFFFFFFFF : color);
+            }
             g.centeredText(font, "CONFIRM PAYMENT", 0, -61, color);
             g.fill(-98, -48, 98, -47, color);
             rounded(g, -98, -40, 40, 40, color);
@@ -714,7 +740,12 @@ public class Mod implements ClientModInitializer {
         var font = Minecraft.getInstance().font;
         long now = System.currentTimeMillis();
         boolean auction = game == Game.AUCTION;
-        List<String> people = auction ? lastBidders : players;
+        List<String> people = players;
+        if (auction) {
+            // highest bid ends up on top
+            people = new ArrayList<>(lastBidders);
+            people.sort(Comparator.comparingDouble(n -> bids.getOrDefault(n, 0.0)));
+        }
         String head = (auction ? auctionName + " AUCTION" : prize + " GIVEAWAY").toUpperCase(Locale.ROOT);
         String how = "/pay " + Minecraft.getInstance().getUser().getName() + (auction ? " <bid>" : " 1");
         if (!auction && joinMode == 1) how = "!join <IGN>";
@@ -746,7 +777,7 @@ public class Mod implements ClientModInitializer {
         rounded(g, 8, 38, w - 16, 12, 0xFF120C22);
         g.centeredText(font, how, w / 2, 40, 0xFFB9FF9E);
         g.text(font, auction ? (bidder == null ? "Start " + fmt(startPrice) : "Top " + fmt(bid)) : "Surprise game", 8, 53, 0xFFBBBBBB, true);
-        String count = auction ? bids.size() + " bidding" : players.size() + (maxEntries > 0 ? "/" + maxEntries : "") + " joined";
+        String count = auction ? lastBidders.size() + " bidding" : players.size() + (maxEntries > 0 ? "/" + maxEntries : "") + " joined";
         g.text(font, count, w - 8 - font.width(count), 53, 0xFF55FF88, true);
         if (auction) {
             rounded(g, 0, 66, w, 36, accent());
@@ -902,10 +933,16 @@ public class Mod implements ClientModInitializer {
                                 + compact(v)))));
             }
             if (game == Game.AUCTION && !frozen) {
-                lastBidders.remove(name);
-                lastBidders.add(name);
-                lastJoin = System.currentTimeMillis();
                 double total = bids.merge(name, v, Double::sum);
+                if (total < startPrice) {
+                    var p = Minecraft.getInstance().player;
+                    if (p != null) p.sendSystemMessage(Component.literal("§e" + name + " is below the start price (" + fmt(total) + ") ")
+                            .append(link("§c[Refund]", new ClickEvent.SuggestCommand("/pay " + name + " " + compact(total)))));
+                } else {
+                    lastBidders.remove(name);
+                    lastBidders.add(name);
+                    lastJoin = System.currentTimeMillis();
+                }
                 if (total >= startPrice && total > bid) {
                     bid = total;
                     bidder = name;
@@ -1146,7 +1183,7 @@ public class Mod implements ClientModInitializer {
     static void save() {
         Properties p = new Properties();
         String[][] values = {{"channel", channel}, {"prize", prize}, {"day", day}, {"earned", "" + earned},
-                {"spent", "" + spent}, {"tax", "" + tax}, {"apiKey", apiKey}, {"payConfirm", "" + payConfirm}, {"payMin", "" + payMin}, {"payColor", "" + payColor}, {"paySize", "" + paySize}, {"armor", "" + armor}, {"hideUnit", "" + hideUnit}, {"hideNumber", "" + hideNumber}, {"timerSeconds", "" + timerSeconds}, {"nameColor", "" + nameColor}, {"priceColor", "" + priceColor}, {"gameSounds", "" + gameSounds}, {"taxPercent", "" + taxPercent},
+                {"spent", "" + spent}, {"tax", "" + tax}, {"apiKey", apiKey}, {"payConfirm", "" + payConfirm}, {"payMin", "" + payMin}, {"payStyle", "" + payColor}, {"paySize", "" + paySize}, {"armor", "" + armor}, {"hideUnit", "" + hideUnit}, {"hideNumber", "" + hideNumber}, {"timerSeconds", "" + timerSeconds}, {"nameColor", "" + nameColor}, {"priceColor", "" + priceColor}, {"gameSounds", "" + gameSounds}, {"taxPercent", "" + taxPercent},
                 {"hideUnder", "" + hideUnder}, {"entry", "" + entrySeconds}, {"game", "" + gameSeconds},
                 {"max", "" + maxEntries}, {"mode", "" + joinMode}, {"theme", "" + theme}, {"opacity", "" + opacity},
                 {"size", "" + boxSize}, {"racers", "" + racers}, {"winSound", "" + winSound}, {"paySound", "" + paySound},
@@ -1170,7 +1207,7 @@ public class Mod implements ClientModInitializer {
             apiKey = p.getProperty("apiKey", "");
             payConfirm = Boolean.parseBoolean(p.getProperty("payConfirm", "true"));
             payMin = num(p, "payMin", 0);
-            payColor = (int) num(p, "payColor", 1);
+            payColor = (int) num(p, "payStyle", 6);
             paySize = (int) num(p, "paySize", 100);
             armor = Math.floorMod((int) num(p, "armor", 4), ARMOR_NAMES.length);
             nameColor = (int) num(p, "nameColor", 0);
@@ -1242,7 +1279,7 @@ public class Mod implements ClientModInitializer {
                 int t = i;
                 boolean screen = i == 4;
                 int color = i == tab ? TAB_COLORS[i] : (TAB_COLORS[i] & 0x00FFFFFF) | 0x66000000;
-                buttons.add(new Btn(px + 6, screen ? py + 214 : py + 30 + row++ * 18, 86, screen ? 28 : 16,
+                buttons.add(new Btn(px + 6, screen ? py + 217 : py + 28 + row++ * 17, 86, screen ? 28 : 15,
                         screen ? "SCREEN" : TABS[i], color, () -> { read(); tab = t; rebuildWidgets(); }));
             }
             buttons.add(new Btn(px + 380, py + 4, 54, "Close", RED, this::onClose));
@@ -1294,7 +1331,7 @@ public class Mod implements ClientModInitializer {
             } else if (tab == 11) {
                 field("Ask when paying over", compact(payMin));
                 option(0, "Confirm menu: " + onOff(payConfirm), () -> payConfirm = !payConfirm);
-                option(1, "Menu color: " + THEME_NAMES[Math.floorMod(payColor, THEMES.length)], () -> payColor = (payColor + 1) % THEMES.length);
+                option(1, "Menu color: " + payColorName(), () -> payColor = (payColor + 1) % (THEMES.length + 1));
                 option(2, "Menu size: " + paySize + "%", () -> paySize = paySize >= 150 ? 75 : paySize + 25);
                 option(3, "Save amount", () -> { });
                 button(1, "Preview", GREEN, () -> { read(); Minecraft.getInstance().gui.setScreen(new Confirm("pay " + Minecraft.getInstance().getUser().getName() + " 1b")); });
@@ -1370,7 +1407,8 @@ public class Mod implements ClientModInitializer {
 
         // how many choices a "Name: value" button has
         private static int choices(String label) {
-            if (label.startsWith("Theme:") || label.startsWith("Menu color:")) return THEMES.length;
+            if (label.startsWith("Menu color:")) return THEMES.length + 1;
+            if (label.startsWith("Theme:")) return THEMES.length;
             if (label.startsWith("Menu size:")) return 4;
             if (label.startsWith("Box darkness:")) return 4;
             if (label.startsWith("Winner name color:") || label.startsWith("Price color:")) return CHAT_COLORS.length;
