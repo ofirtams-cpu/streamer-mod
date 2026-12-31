@@ -629,6 +629,8 @@ public class Mod implements ClientModInitializer {
         say("§aValue set from /ah: " + fmt(auctionValue) + ". Now start the auction.");
     }
 
+    static boolean threeD = true;
+
     // screen boxes: profit, taxes, minigame, timer, top payers (positions are fractions of the screen)
     static final String[] BOXES = {"Profit", "Taxes", "Giveaway", "Timer", "Top payers", "Popups", "Live order", "Auction", "Twitch chat"};
     static final float[] bx = {0.01f, 0.01f, 0.01f, 0.45f, 0.8f, 0.4f, 0.43f, 0.01f, 0.01f}, by = {0.3f, 0.45f, 0.6f, 0.03f, 0.3f, 0.12f, 0.48f, 0.25f, 0.68f};
@@ -1723,7 +1725,7 @@ public class Mod implements ClientModInitializer {
     static void save() {
         Properties p = new Properties();
         String[][] values = {{"channel", channel}, {"prize", prize}, {"day", day}, {"earned", "" + earned},
-                {"spent", "" + spent}, {"tax", "" + tax}, {"payConfirm", "" + payConfirm}, {"payMin", "" + payMin}, {"payStyle", "" + payColor}, {"paySize", "" + paySize}, {"armor", "" + armor}, {"hideUnit", "" + hideUnit}, {"hideNumber", "" + hideNumber}, {"timerSeconds", "" + timerSeconds}, {"nameColor", "" + nameColor}, {"priceColor", "" + priceColor}, {"gameSounds", "" + gameSounds}, {"startSound", "" + startSound}, {"joinSound", "" + joinSound}, {"bidSound", "" + bidSound}, {"countSound", "" + countSound}, {"drumSound", "" + drumSound}, {"bigSound", "" + bigSound}, {"payNumber", "" + payNumber}, {"payUnit", "" + payUnit}, {"countSell", "" + countSell}, {"countAh", "" + countAh}, {"countBuy", "" + countBuy}, {"countOrder", "" + countOrder}, {"countIn", "" + countIn}, {"countOut", "" + countOut}, {"animations", "" + animations}, {"animOpen", "" + animOpen}, {"animClose", "" + animClose}, {"animIntro", "" + animIntro}, {"animWinner", "" + animWinner}, {"animMoney", "" + animMoney}, {"animPopup", "" + animPopup}, {"animStyle", "" + animStyle}, {"animSpeed", "" + animSpeed}, {"autoStart", "" + autoStart}, {"claimOn", "" + claimOn}, {"bitsAlerts", "" + bitsAlerts}, {"subAlerts", "" + subAlerts}, {"raidAlerts", "" + raidAlerts}, {"paymentFx", "" + paymentFx}, {"auctionStack", "" + auctionStack}, {"taxOnIn", "" + taxOnIn}, {"taxOnOut", "" + taxOnOut}, {"claimSeconds", "" + claimSeconds}, {"claimSay", "" + claimSay}, {"needValue", "" + needValue}, {"podium", "" + podium}, {"tabOrder", join(tabOrder)}, {"auctionSeconds", "" + auctionSeconds}, {"smallWin", "" + smallWin}, {"bigWin", "" + bigWin}, {"nukeWin", "" + nukeWin}, {"profitFancy", "" + profitFancy}, {"profitGraph", "" + profitGraph}, {"profitInOut", "" + profitInOut}, {"profitFrame", "" + profitFrame}, {"profitTitle", profitTitle}, {"accentRgb", "" + accentRgb}, {"payRgb", "" + payRgb}, {"nameRgb", "" + nameRgb}, {"priceRgb", "" + priceRgb}, {"tabRgb", join(tabRgb)}, {"soundPick", join(soundPick)}, {"soundPitch", join(soundPitch)}, {"menuStyle", join(menuStyle)}, {"joinCommand", joinCommand}, {"paySound", "" + paySound}, {"winSound", "" + winSound}, {"tabColor", join(tabColor)}, {"taxPercent", "" + taxPercent},
+                {"spent", "" + spent}, {"tax", "" + tax}, {"payConfirm", "" + payConfirm}, {"payMin", "" + payMin}, {"payStyle", "" + payColor}, {"paySize", "" + paySize}, {"armor", "" + armor}, {"hideUnit", "" + hideUnit}, {"hideNumber", "" + hideNumber}, {"timerSeconds", "" + timerSeconds}, {"nameColor", "" + nameColor}, {"priceColor", "" + priceColor}, {"gameSounds", "" + gameSounds}, {"startSound", "" + startSound}, {"joinSound", "" + joinSound}, {"bidSound", "" + bidSound}, {"countSound", "" + countSound}, {"drumSound", "" + drumSound}, {"bigSound", "" + bigSound}, {"payNumber", "" + payNumber}, {"payUnit", "" + payUnit}, {"countSell", "" + countSell}, {"countAh", "" + countAh}, {"countBuy", "" + countBuy}, {"countOrder", "" + countOrder}, {"countIn", "" + countIn}, {"countOut", "" + countOut}, {"animations", "" + animations}, {"animOpen", "" + animOpen}, {"animClose", "" + animClose}, {"animIntro", "" + animIntro}, {"animWinner", "" + animWinner}, {"animMoney", "" + animMoney}, {"animPopup", "" + animPopup}, {"animStyle", "" + animStyle}, {"animSpeed", "" + animSpeed}, {"autoStart", "" + autoStart}, {"claimOn", "" + claimOn}, {"bitsAlerts", "" + bitsAlerts}, {"subAlerts", "" + subAlerts}, {"raidAlerts", "" + raidAlerts}, {"paymentFx", "" + paymentFx}, {"auctionStack", "" + auctionStack}, {"taxOnIn", "" + taxOnIn}, {"taxOnOut", "" + taxOnOut}, {"claimSeconds", "" + claimSeconds}, {"claimSay", "" + claimSay}, {"needValue", "" + needValue}, {"podium", "" + podium}, {"threeD", "" + threeD}, {"tabOrder", join(tabOrder)}, {"auctionSeconds", "" + auctionSeconds}, {"smallWin", "" + smallWin}, {"bigWin", "" + bigWin}, {"nukeWin", "" + nukeWin}, {"profitFancy", "" + profitFancy}, {"profitGraph", "" + profitGraph}, {"profitInOut", "" + profitInOut}, {"profitFrame", "" + profitFrame}, {"profitTitle", profitTitle}, {"accentRgb", "" + accentRgb}, {"payRgb", "" + payRgb}, {"nameRgb", "" + nameRgb}, {"priceRgb", "" + priceRgb}, {"tabRgb", join(tabRgb)}, {"soundPick", join(soundPick)}, {"soundPitch", join(soundPitch)}, {"menuStyle", join(menuStyle)}, {"joinCommand", joinCommand}, {"paySound", "" + paySound}, {"winSound", "" + winSound}, {"tabColor", join(tabColor)}, {"taxPercent", "" + taxPercent},
                 {"hideUnder", "" + hideUnder}, {"entry", "" + entrySeconds}, {"game", "" + gameSeconds},
                 {"max", "" + maxEntries}, {"mode", "" + joinMode}, {"theme", "" + theme}, {"opacity", "" + opacity},
                 {"size", "" + boxSize}, {"racers", "" + racers}, {"winSound", "" + winSound}, {"paySound", "" + paySound},
@@ -1788,6 +1790,7 @@ public class Mod implements ClientModInitializer {
             claimSay = Boolean.parseBoolean(p.getProperty("claimSay", "true"));
             needValue = Boolean.parseBoolean(p.getProperty("needValue", "true"));
             podium = Boolean.parseBoolean(p.getProperty("podium", "true"));
+            threeD = Boolean.parseBoolean(p.getProperty("threeD", "true"));
             split(p.getProperty("tabOrder"), tabOrder);
             auctionSeconds = (int) num(p, "auctionSeconds", 120);
             smallWin = num(p, "smallWin", 1e8);
@@ -1988,6 +1991,7 @@ public class Mod implements ClientModInitializer {
                     section("CUTSCENES");
                     full("Confetti: " + (confetti ? "ON" : "OFF"), DARK, () -> confetti = !confetti);
                     full("Top 3 podium: " + (podium ? "ON" : "OFF"), DARK, () -> podium = !podium);
+                    full("3D games: " + (threeD ? "ON" : "OFF"), DARK, () -> threeD = !threeD);
                     full("Cinema bars: " + (bars ? "ON" : "OFF"), DARK, () -> bars = !bars);
                 }
                 case 9 -> {
@@ -2361,7 +2365,7 @@ public class Mod implements ClientModInitializer {
             if (scrollY == 0) return false;
             read();
             for (Btn b : new ArrayList<>(buttons))
-                if (tab != 11 && b.over(mouseX, mouseY) && Math.abs(mouseX - b.x() - b.w() / 2.0) < Math.min(60, b.w() * 0.35)
+                if (tab != 11 && b.over(mouseX, mouseY) && Math.abs(mouseX - b.x() - b.w() / 2.0) < b.w() * 0.45
                         && cycles(b.label())) {
                     dir = scrollY < 0 ? 1 : -1;
                     b.action().run();
@@ -2760,14 +2764,14 @@ public class Mod implements ClientModInitializer {
                 by[6] = (float) Math.max(0, (mouseY - dragY) / this.height);
             }
             int n = lanes.size();
-            float zoom = Math.max(1, n / 10f);
+            float zoom = threeD ? 1 : Math.max(1, n / 10f);
             int width = (int) (this.width * 2 * zoom), height = (int) (this.height * 2 * zoom);
             float shake = System.currentTimeMillis() - shakeAt < 300 ? (float) Math.sin(System.currentTimeMillis() / 18.0) * 4 : 0;
             g.pose().pushMatrix();
             g.pose().scale(0.5f / zoom, 0.5f / zoom);
             g.pose().translate(shake, 0);
             scene(g, width, height, t);
-            if (elimination()) for (int i = 0; i < n; i++) {
+            if (!threeD && elimination()) for (int i = 0; i < n; i++) {
                 int rank = ranked.indexOf(lanes.get(i));
                 if (rank == 0) continue;
                 double age = t - outTime(rank);
@@ -2818,7 +2822,388 @@ public class Mod implements ClientModInitializer {
             if (t >= 10.5) reveal();
         }
 
+        // ===== a small 3D engine: points are projected by hand and faces are filled row by row
+        private double camA, camH, camD, focus, pitchCos, pitchSin, midX, midY;
+        private int viewW, viewH;
+
+        private void camera(int width, int height, double angle, double high, double far) {
+            viewW = width;
+            viewH = height;
+            camA = angle;
+            camH = high;
+            camD = far;
+            double pitch = Math.atan(high / far);
+            pitchCos = Math.cos(pitch);
+            pitchSin = Math.sin(pitch);
+            focus = height * 1.25;
+            midX = width / 2.0;
+            midY = height * 0.56;
+        }
+
+        // world to screen: {x, y, pixels per block, depth}
+        private double[] project(double x, double y, double z) {
+            double xr = x * Math.cos(camA) - z * Math.sin(camA), zr = x * Math.sin(camA) + z * Math.cos(camA);
+            double yy = y - camH, zz = zr + camD;
+            double up = yy * pitchCos + zz * pitchSin, depth = Math.max(0.5, -yy * pitchSin + zz * pitchCos);
+            return new double[]{midX + focus * xr / depth, midY - focus * up / depth, focus / depth, depth};
+        }
+
+        private void polygon(GuiGraphicsExtractor g, double[][] points, int color) {
+            double top = Double.MAX_VALUE, bottom = -Double.MAX_VALUE;
+            for (double[] p : points) {
+                top = Math.min(top, p[1]);
+                bottom = Math.max(bottom, p[1]);
+            }
+            for (int y = (int) Math.max(0, top); y < Math.min(viewH, bottom); y += 2) {
+                double left = Double.MAX_VALUE, right = -Double.MAX_VALUE, row = y + 1;
+                for (int i = 0; i < points.length; i++) {
+                    double[] a = points[i], b = points[(i + 1) % points.length];
+                    if (a[1] == b[1] || row < Math.min(a[1], b[1]) || row > Math.max(a[1], b[1])) continue;
+                    double x = a[0] + (b[0] - a[0]) * (row - a[1]) / (b[1] - a[1]);
+                    left = Math.min(left, x);
+                    right = Math.max(right, x);
+                }
+                if (right > left) g.fill((int) Math.max(0, left), y, (int) Math.min(viewW, right), y + 2, color);
+            }
+        }
+
+        private static int shade(int color, double light) {
+            int out = color & 0xFF000000;
+            for (int s = 0; s <= 16; s += 8) out |= (int) Math.min(255, ((color >> s) & 255) * light) << s;
+            return out;
+        }
+
+        // a solid block; only the sides facing the camera are drawn
+        private void cube(GuiGraphicsExtractor g, double x0, double y0, double z0, double x1, double y1, double z1, int color) {
+            double cx = -camD * Math.sin(camA), cz = -camD * Math.cos(camA);
+            if (cz < z0) polygon(g, new double[][]{project(x0, y0, z0), project(x1, y0, z0), project(x1, y1, z0), project(x0, y1, z0)}, shade(color, 0.78));
+            if (cz > z1) polygon(g, new double[][]{project(x0, y0, z1), project(x1, y0, z1), project(x1, y1, z1), project(x0, y1, z1)}, shade(color, 0.78));
+            if (cx < x0) polygon(g, new double[][]{project(x0, y0, z0), project(x0, y0, z1), project(x0, y1, z1), project(x0, y1, z0)}, shade(color, 0.6));
+            if (cx > x1) polygon(g, new double[][]{project(x1, y0, z0), project(x1, y0, z1), project(x1, y1, z1), project(x1, y1, z0)}, shade(color, 0.6));
+            if (camH > y1) polygon(g, new double[][]{project(x0, y1, z0), project(x1, y1, z0), project(x1, y1, z1), project(x0, y1, z1)}, color);
+        }
+
+        private void dot(GuiGraphicsExtractor g, double x, double y, double z, double size, int color) {
+            double[] p = project(x, y, z);
+            int r = (int) Math.max(1, size * p[2] / 2);
+            g.fill((int) p[0] - r, (int) p[1] - r, (int) p[0] + r, (int) p[1] + r, color);
+        }
+
+        // a player standing in the world, with a shadow and a name over their head
+        private void actor(GuiGraphicsExtractor g, String name, double x, double y, double z, double swing, int tag) {
+            var font = Minecraft.getInstance().font;
+            double[] p = project(x, y, z);
+            if (y >= -0.1 && y < 3) {
+                double[] s = project(x, 0.02, z);
+                int rx = (int) (0.55 * s[2]), ry = Math.max(1, rx / 3);
+                g.fill((int) s[0] - rx, (int) s[1] - ry, (int) s[0] + rx, (int) s[1] + ry, 0x66000000);
+            }
+            float size = (float) (p[2] * 2.0 / 32);
+            avatar(g, name, (int) p[0], (int) p[1], size, swing);
+            int ty = (int) (p[1] - size * 32) - 14, w = font.width(name);
+            rounded(g, (int) p[0] - w / 2 - 3, ty - 2, w + 6, 12, 0x99000000);
+            g.centeredText(font, name, (int) p[0], ty, tag);
+        }
+
+        private void sky(GuiGraphicsExtractor g, int width, int height, int top, int bottom, int ground) {
+            int horizon = (int) (midY - focus * pitchSin / pitchCos);
+            g.fillGradient(0, 0, width, Math.max(0, horizon), top, bottom);
+            g.fill(0, Math.max(0, horizon), width, height, ground);
+            long now = System.currentTimeMillis();
+            // shimmering streaks on the sea, lava or grass
+            for (int k = 0; k < 90; k++) {
+                int y = horizon + 3 + (k * k * 7) % Math.max(1, height - horizon - 4);
+                int x = (int) ((k * 197 + now / (20 + k % 30)) % (width + 60)) - 30;
+                g.fill(x, y, x + 10 + (y - horizon) / 8, y + 2, 0x44FFFFFF);
+            }
+            for (int k = 0; k < 40; k++)
+                g.fill((int) ((k * 131 + now / 60) % width), (int) ((k * 53 + now / 90) % Math.max(1, horizon)), (int) ((k * 131 + now / 60) % width) + 2,
+                        (int) ((k * 53 + now / 90) % Math.max(1, horizon)) + 2, 0x88FFFFFF);
+        }
+
+        // ----- which kind of arena and knock-out each game uses
+        private int mode() {
+            return switch (type) {
+                case LAVA -> 1; case LAST -> 2; case CHESTS -> 3; case BOMB -> 4; case BALLOON, HOLD -> 8;
+                case HAZARD -> new int[]{1, 3, 4, 1, 3, 4, 1, 5, 6, 7}[style];
+                default -> 0;
+            };
+        }
+
+        private void arena3d(GuiGraphicsExtractor g, int width, int height, double t) {
+            int mode = mode(), n = lanes.size();
+            boolean ice = type == Game.HAZARD && (style == 3 || style == 9);
+            double radius = Math.max(6, Math.sqrt(n) * 2.2), clock = System.currentTimeMillis() / 1000.0;
+            double spin = t < 0 ? t * 0.55 : Math.sin(t * 0.33) * 0.55;
+            double zoom = t < 0 ? 1.5 + Math.min(1, -t / 3) : 1.5;
+            camera(width, height, spin, radius * 0.95 * zoom / 1.5 + 2, radius * zoom + 4);
+            int ground = mode == 1 && !ice ? 0xFFD84315 : ice ? 0xFF81D4FA : mode == 3 ? 0xFF3E2723 : mode == 5 ? 0xFF1B5E20 : 0xFF3F51B5;
+            sky(g, width, height, mode == 2 ? 0xFF1C2331 : mode == 1 ? 0xFF4A148C : 0xFF7B4FA0,
+                    mode == 2 ? 0xFF546E7A : mode == 1 ? 0xFFFF7043 : 0xFFFFC371, ground);
+            // the platform
+            double[][] rim = new double[8][], floor = new double[8][];
+            double[][] corners = new double[8][];
+            for (int k = 0; k < 8; k++) {
+                double a = k * Math.PI / 4 + Math.PI / 8;
+                corners[k] = new double[]{Math.sin(a) * radius, Math.cos(a) * radius};
+                rim[k] = project(corners[k][0], 0, corners[k][1]);
+                floor[k] = project(corners[k][0] * 0.88, 0.01, corners[k][1] * 0.88);
+            }
+            for (int k = 0; k < 8; k++) {
+                double[] a = corners[k], b = corners[(k + 1) % 8];
+                double mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2;
+                if (mx * (-camD * Math.sin(camA) - mx) + mz * (-camD * Math.cos(camA) - mz) <= 0) continue;
+                polygon(g, new double[][]{project(a[0], -2.5, a[1]), project(b[0], -2.5, b[1]), rim[(k + 1) % 8], rim[k]},
+                        shade(ice ? 0xFFB3E5FC : 0xFF546E7A, 0.55 + 0.08 * k));
+            }
+            polygon(g, rim, ice ? 0xFFE1F5FE : 0xFFC62828);
+            polygon(g, floor, ice ? 0xFFB3E5FC : mode == 3 ? 0xFF8D6E63 : 0xFF9E9E9E);
+            for (double line = -radius * 0.7; line <= radius * 0.71; line += radius * 0.233) {
+                polygon(g, new double[][]{project(line, 0.02, -radius * 0.7), project(line + 0.08, 0.02, -radius * 0.7),
+                        project(line + 0.08, 0.02, radius * 0.7), project(line, 0.02, radius * 0.7)}, 0x55000000);
+                polygon(g, new double[][]{project(-radius * 0.7, 0.02, line), project(radius * 0.7, 0.02, line),
+                        project(radius * 0.7, 0.02, line + 0.08), project(-radius * 0.7, 0.02, line + 0.08)}, 0x55000000);
+            }
+            // glowing gates around the arena, the far ones only so they don't block the view
+            for (int k = 0; k < 4; k++) {
+                double a = k * Math.PI / 2 + Math.PI / 4, gx = Math.sin(a) * (radius + 1.2), gz = Math.cos(a) * (radius + 1.2);
+                if (project(gx, 0, gz)[3] < project(0, 0, 0)[3]) continue;
+                cube(g, gx - 0.3, -2.5, gz - 0.3, gx + 0.3, 5, gz + 0.3, 0xFFB71C1C);
+                cube(g, gx - 1.1, 5, gz - 0.4, gx + 1.1, 5.6, gz + 0.4, 0xFF212121);
+                dot(g, gx, 6.1, gz, 0.8, 0xFFFFE082);
+                dot(g, gx, 6.1, gz, 1.6, 0x44FFE082);
+            }
+            // where everybody is right now
+            double[][] spot = new double[n][];
+            Integer[] order = new Integer[n];
+            for (int i = 0; i < n; i++) {
+                int rank = ranked.indexOf(lanes.get(i));
+                double a = i * 2.39996, r = radius * 0.72 * Math.sqrt((i + 0.5) / n);
+                double live = Math.max(0, Math.min(t, rank == 0 ? 10 : outTime(rank)));
+                double x = Math.sin(a) * r + Math.sin(live * 2.1 + i) * 0.7, z = Math.cos(a) * r + Math.cos(live * 1.7 + i * 2) * 0.7;
+                double y = mode == 8 ? 2.2 + Math.sin(clock * 2 + i) * 0.25 : 0;
+                double gone = rank == 0 ? -1 : t - outTime(rank);
+                if (gone > 0) {
+                    double out = Math.atan2(x, z);
+                    if (mode == 0) {
+                        x += Math.sin(out) * gone * radius * 1.3;
+                        z += Math.cos(out) * gone * radius * 1.3;
+                        y = gone < 0.7 ? Math.sin(gone / 0.7 * Math.PI) * 2 : -(gone - 0.7) * 9;
+                    } else if (mode == 1 || mode == 8) y -= gone * gone * 8;
+                    else if (mode == 4) {
+                        x += Math.sin(out) * gone * 7;
+                        z += Math.cos(out) * gone * 7;
+                        y = gone * 14 - gone * gone * 7;
+                    } else if (mode == 5) y = gone * 7;
+                    else if (mode == 6) {
+                        x += Math.sin(gone * 12) * gone * 2;
+                        z += Math.cos(gone * 12) * gone * 2;
+                        y = gone * 6;
+                    }
+                }
+                spot[i] = new double[]{x, y, z, gone, rank};
+                order[i] = i;
+            }
+            Arrays.sort(order, Comparator.comparingDouble(i -> -project(spot[i][0], 0, spot[i][2])[3]));
+            for (int i : order) {
+                double x = spot[i][0], y = spot[i][1], z = spot[i][2], gone = spot[i][3];
+                String name = lanes.get(i);
+                boolean vanished = gone > 0 && (y < -3 || y > 12 || (mode == 2 || mode == 3) && gone > 0.15);
+                if (mode == 8 && gone <= 0) {
+                    double[] a = project(x, y + 2, z), b = project(x, y + 4, z);
+                    g.fill((int) b[0], (int) b[1], (int) b[0] + 1, (int) a[1], 0xFFFFFFFF);
+                    disc(g, (int) b[0], (int) b[1], (int) (b[2] * 0.7), COLORS[i % 8]);
+                    disc(g, (int) (b[0] - b[2] * 0.25), (int) (b[1] - b[2] * 0.25), (int) (b[2] * 0.15), 0x99FFFFFF);
+                }
+                if (!vanished) actor(g, name, x, y, z, 0, gone > 0 ? 0xFFFF7777 : 0xFFFFFFFF);
+                if (type == Game.PVP && gone <= 0 && t > 0 && t < 10) {
+                    double[] hand = project(x + 0.6, y + 1.1, z);
+                    g.pose().pushMatrix();
+                    g.pose().translate((float) hand[0], (float) hand[1]);
+                    g.pose().rotate((float) (Math.sin(t * 8 + i) * 0.9));
+                    g.pose().scale((float) (hand[2] / 14), (float) (hand[2] / 14));
+                    g.item(new ItemStack(Items.DIAMOND_SWORD), -3, -13);
+                    g.pose().popMatrix();
+                }
+                if (mode == 7 && gone > 0) cube(g, x - 0.7, 0, z - 0.7, x + 0.7, Math.min(2.3, gone * 12), z + 0.7, 0x9981D4FA);
+                knockout(g, mode, spot[i], outTime(Math.max(1, (int) spot[i][4])), t);
+            }
+        }
+
+        private void knockout(GuiGraphicsExtractor g, int mode, double[] spot, double when, double t) {
+            if (spot[4] == 0) return;
+            double x = spot[0], z = spot[2], before = when - t, after = t - when;
+            if (mode == 2 && after > -0.1 && after < 0.35) {
+                double px = x, pz = z;
+                for (int k = 14; k > 0; k--) {
+                    double nx = x + Math.sin(k * 7.1) * 0.6 * (k > 1 ? 1 : 0), nz = z + Math.cos(k * 5.3) * 0.6;
+                    double[] a = project(px, k, pz), b = project(nx, k - 1, nz);
+                    for (int s = 0; s < 8; s++) {
+                        int bx0 = (int) (a[0] + (b[0] - a[0]) * s / 8), by0 = (int) (a[1] + (b[1] - a[1]) * s / 8);
+                        g.fill(bx0 - 3, by0 - 3, bx0 + 3, by0 + 3, 0xFFFFF59D);
+                    }
+                    px = nx;
+                    pz = nz;
+                }
+                g.fill(0, 0, viewW, viewH, 0x22FFFFFF);
+            }
+            if (mode == 3 && before > 0 && before < 0.8) {
+                if (type == Game.HAZARD && style == 1) for (int k = 0; k < 4; k++)
+                    dot(g, x + k * 0.5, before * 16 + k, z, 1.4 - k * 0.28, k == 0 ? 0xFF5D4037 : 0xBBFF7043);
+                else cube(g, x - 0.8, before * 16 + 0.4, z - 0.5, x + 0.8, before * 16 + 1.4, z + 0.5, 0xFF455A64);
+            }
+            if (mode == 4 && before > 0 && before < 1.2) cube(g, x + 0.6, 0, z - 0.4, x + 1.4, 0.8, z + 0.4, (int) (t * 12) % 2 == 0 ? 0xFFD32F2F : 0xFFFFFFFF);
+            if (mode == 5 && before < 1 && after < 1.3) {
+                double[] top = project(x, 9, z), low = project(x, 0, z);
+                polygon(g, new double[][]{{top[0] - 6, top[1]}, {top[0] + 6, top[1]}, {low[0] + low[2], low[1]}, {low[0] - low[2], low[1]}}, 0x5576FF03);
+                cube(g, x - 1.4, 9, z - 1.4, x + 1.4, 9.5, z + 1.4, 0xFFB0BEC5);
+                cube(g, x - 0.6, 9.5, z - 0.6, x + 0.6, 10.1, z + 0.6, 0xFF80CBC4);
+            }
+            if (mode == 6 && after > -0.5 && after < 1.2) for (int k = 0; k < 40; k++)
+                dot(g, x + Math.sin(k * 0.8 + t * 14) * (0.3 + k * 0.05), k * 0.2, z + Math.cos(k * 0.8 + t * 14) * (0.3 + k * 0.05), 0.25, 0xAAECEFF1);
+            if (after > 0 && after < 0.9 && mode != 5 && mode != 6 && mode != 7) {
+                double from = mode == 0 && after < 0.7 ? 1 : 0.2;
+                int color = mode == 1 ? 0xFFFF9100 : mode == 0 ? 0xFFE3F2FD : mode == 8 ? 0xFFFF4081 : 0xFFFFCA28;
+                for (int k = 0; k < 28; k++) {
+                    double a = k * 0.2244, speed = 1.5 + k % 4;
+                    dot(g, x + Math.sin(a) * speed * after * 2, from + (3 + k % 5) * after - 7 * after * after, z + Math.cos(a) * speed * after * 2, 0.22, color);
+                }
+            }
+        }
+
+        private void race3d(GuiGraphicsExtractor g, int width, int height, double t) {
+            int n = lanes.size();
+            double x = Math.max(0, Math.min(10, t)), half = Math.max(4, n * 1.1);
+            boolean water = type == Game.DUCK || type == Game.SPRINT && (style == 3 || style == 7);
+            boolean rockets = type == Game.ROCKET;
+            double[] at = new double[n];
+            double leader = 0;
+            for (int i = 0; i < n; i++) {
+                double q = x / (10 + ranked.indexOf(lanes.get(i)) * 0.35);
+                at[i] = q + 0.035 * Math.sin(x * 3 + i * 2) * (1 - q);
+                leader = Math.max(leader, at[i]);
+            }
+            double follow = -16 + 32 * Math.min(0.9, leader * 0.85);
+            double turn = t < 0 ? t * 0.3 : -0.28 + Math.sin(t * 0.4) * 0.1;
+            camera(width, height, turn, rockets ? 5 : half * 0.8 + 3, rockets ? half * 2 + 8 : half * 1.2 + 10);
+            double lift = rockets ? Math.max(0, leader * 26 - 5) : 0;
+            if (rockets) {
+                midY += focus * lift / (camD + 0.1) * 0.6;
+                sky(g, width, height, 0xFF050520, 0xFF311B92, 0xFF263238);
+            } else sky(g, width, height, 0xFF42A5F5, 0xFFFFE0B2, water ? 0xFF1565C0 : 0xFF2E7D32);
+            double shift = rockets ? 0 : follow;
+            if (!rockets) {
+                for (int i = 0; i < n; i++) {
+                    double z0 = -half + i * 2 * half / n, z1 = -half + (i + 1) * 2 * half / n;
+                    int colour = water ? i % 2 == 0 ? 0xFF1E88E5 : 0xFF2196F3 : i % 2 == 0 ? 0xFFB07D4F : 0xFFC08A5A;
+                    polygon(g, new double[][]{project(-18 - shift, 0, z0), project(20 - shift, 0, z0), project(20 - shift, 0, z1), project(-18 - shift, 0, z1)}, colour);
+                }
+                for (int cell = 0; cell < 12; cell++)
+                    for (int col = 0; col < 2; col++) {
+                        double z0 = -half + cell * half / 6, z1 = z0 + half / 6, x0 = 16 + col * 0.6 - shift;
+                        polygon(g, new double[][]{project(x0, 0.02, z0), project(x0 + 0.6, 0.02, z0), project(x0 + 0.6, 0.02, z1), project(x0, 0.02, z1)},
+                                (cell + col) % 2 == 0 ? 0xFFFFFFFF : 0xFF212121);
+                    }
+                for (double post = -16; post <= 18; post += 4) cube(g, post - shift, 0, half + 0.6, post - shift + 0.3, 1.2, half + 0.9, 0xFFEEEEEE);
+                cube(g, 16.3 - shift, 0, half + 0.2, 16.9 - shift, 6, half + 0.8, 0xFFC62828);
+                cube(g, 16.3 - shift, 5.4, -half, 16.9 - shift, 6, half + 0.8, 0xFFFFD700);
+            } else for (int i = 0; i < n; i++) cube(g, -half + i * 2 * half / n + 0.2, -lift - 0.6, -1, -half + (i + 1) * 2 * half / n - 0.2, -lift, 1, 0xFF616161);
+            int[] mounts = {0xFFF48FB1, 0xFF66BB6A, 0xFFEF5350, 0xFF8D6E63, 0xFFD7CCC8, 0xFF43A047, 0xFFFFEB3B, 0xFF29B6F6, 0xFF90A4AE, 0xFFEEEEEE};
+            // the far lanes are drawn first
+            for (int i = n - 1; i >= 0; i--) {
+                String name = lanes.get(i);
+                double z = -half + (i + 0.5) * 2 * half / n;
+                if (rockets) {
+                    double rx = -half + (i + 0.5) * 2 * half / n, ry = at[i] * 26 - lift;
+                    if (t > 0) for (int k = 0; k < 10; k++)
+                        dot(g, rx + Math.sin(k * 9 + t * 30) * 0.2, ry - k * 0.35, 0, 0.55 - k * 0.045, k < 4 ? 0xFFFFEB3B : 0xAAFF5722);
+                    cube(g, rx - 0.45, ry, -0.45, rx + 0.45, ry + 1.8, 0.45, 0xFFECEFF1);
+                    cube(g, rx - 0.25, ry + 1.8, -0.25, rx + 0.25, ry + 2.5, 0.25, COLORS[i % 8]);
+                    actor(g, name, rx, ry + 2.5, 0, 0, 0xFFFFFFFF);
+                    continue;
+                }
+                double px = -16 + at[i] * 32 - shift, hop = t > 0 && t < 10 ? Math.abs(Math.sin(x * 9 + i)) * 0.35 : 0;
+                int body = type == Game.DUCK ? 0xFFFFEB3B : type == Game.SPRINT ? mounts[style] : 0xFF8D5A34;
+                if (t > 0 && t < 10) for (int k = 1; k < 5; k++)
+                    dot(g, px - 1.2 - k * 0.55, 0.3 + Math.sin(k + x * 8) * 0.15, z, 0.55 - k * 0.09, water ? 0xAAE3F2FD : 0x99D7B899);
+                if (!water) for (int leg = 0; leg < 2; leg++) cube(g, px - 0.8 + leg * 1.3, 0, z - 0.25, px - 0.5 + leg * 1.3, 0.6 + hop, z + 0.25, shade(body, 0.6));
+                cube(g, px - 1, 0.5 + hop, z - 0.45, px + 0.9, 1.3 + hop, z + 0.45, body);
+                cube(g, px + 0.7, 1.1 + hop, z - 0.3, px + 1.5, 1.9 + hop, z + 0.3, shade(body, 1.15));
+                cube(g, px - 0.5, 1.3 + hop, z - 0.46, px + 0.3, 1.45 + hop, z + 0.46, COLORS[i % 8]);
+                actor(g, name, px - 0.2, 1.3 + hop, z, 0, 0xFFFFFFFF);
+            }
+        }
+
+        private void wheel3d(GuiGraphicsExtractor g, int width, int height, double t) {
+            int n = lanes.size();
+            double radius = Math.max(5, n * 0.55), p = Math.max(0, Math.min(1, t / 10));
+            camera(width, height, 0, radius * 0.7 + 3, radius * 1.7 + 6);
+            sky(g, width, height, 0xFF1A0933, 0xFF7B1FA2, 0xFF12061F);
+            double landing = -2 * Math.PI * lanes.indexOf(ranked.get(0)) / n;
+            double turn = landing - 2 * Math.PI * 5 * Math.pow(1 - p, 3);
+            double[][] disc = new double[24][];
+            for (int k = 0; k < 24; k++) disc[k] = project(Math.sin(k * Math.PI / 12) * (radius + 1), 0, Math.cos(k * Math.PI / 12) * (radius + 1));
+            polygon(g, disc, 0xFF4A148C);
+            for (int k = 0; k < 24; k += 2) polygon(g, new double[][]{disc[k], disc[(k + 1) % 24], project(0, 0.01, 0)}, 0xFF6A1B9A);
+            cube(g, -1.2, 0, -radius - 1.2, 1.2, 0.5, -radius + 1.2, 0xFFFFD700);
+            Integer[] order = new Integer[n];
+            for (int i = 0; i < n; i++) order[i] = i;
+            Arrays.sort(order, Comparator.comparingDouble(i -> Math.cos(2 * Math.PI * i / n + turn) * -1));
+            for (int i : order) {
+                double a = 2 * Math.PI * i / n + turn;
+                boolean front = Math.cos(a) > Math.cos(Math.PI / n);
+                actor(g, lanes.get(i), Math.sin(a) * radius, front ? 0.5 : 0, -Math.cos(a) * radius, 0, front ? 0xFFFFD700 : 0xFFFFFFFF);
+            }
+        }
+
+        private String gameName() {
+            return switch (type) {
+                case WHEEL -> "SPIN WHEEL"; case LAST -> "LAST STANDING"; case BALLOON -> "BALLOON POP"; case HOLD -> "HANG ON";
+                case RACE -> "HORSE DERBY"; case DUCK -> "DUCK RACE"; case ROCKET -> "ROCKET RACE"; case LAVA -> "FLOOR IS LAVA";
+                case BOMB -> "BOMB PANIC"; case CHESTS -> "ANVIL DROP"; case PVP -> "GLADIATORS";
+                case SPRINT -> SPRINTS[style].toUpperCase(Locale.ROOT); case HAZARD -> HAZARDS[style].toUpperCase(Locale.ROOT);
+                default -> "MINIGAME";
+            };
+        }
+
+        private void scene3d(GuiGraphicsExtractor g, int width, int height, double t) {
+            var font = Minecraft.getInstance().font;
+            if (type == Game.WHEEL) wheel3d(g, width, height, t);
+            else if (type == Game.RACE || type == Game.DUCK || type == Game.ROCKET || type == Game.SPRINT) race3d(g, width, height, t);
+            else arena3d(g, width, height, t);
+            // title card while the camera flies in
+            if (t < 0.6) {
+                float scale = Math.max(2, width / 170f);
+                int slide = t < -2.6 ? (int) ((-2.6 - t) * 1600) : 0;
+                g.pose().pushMatrix();
+                g.pose().translate(width / 22f - slide, height * 0.66f);
+                g.pose().scale(scale, scale);
+                g.text(font, gameName(), 1, 1, 0xFF000000, false);
+                g.text(font, gameName(), 0, 0, 0xFFFFFFFF, false);
+                g.pose().popMatrix();
+                int under = (int) (height * 0.66f + scale * 10) + 4;
+                g.fill(width / 22 - slide, under, width / 22 - slide + (int) (font.width(gameName()) * scale), under + 3, 0xFF40C4FF);
+                g.pose().pushMatrix();
+                g.pose().translate(width / 22f - slide, under + 9);
+                g.pose().scale(2, 2);
+                g.text(font, lanes.size() + " players  -  playing for " + prize, 0, 0, 0xFFFFD54F, true);
+                g.pose().popMatrix();
+                if (t < 0) {
+                    g.pose().pushMatrix();
+                    g.pose().translate(width / 2f, height * 0.16f);
+                    g.pose().scale(7, 7);
+                    g.centeredText(font, "" + (int) Math.ceil(-t), 0, 0, accent());
+                    g.pose().popMatrix();
+                }
+            }
+        }
+
         void scene(GuiGraphicsExtractor g, int width, int height, double t) {
+            if (threeD) scene3d(g, width, height, t);
+            else scene2d(g, width, height, t);
+        }
+
+        private void scene2d(GuiGraphicsExtractor g, int width, int height, double t) {
             var font = Minecraft.getInstance().font;
             double x = Math.max(0, Math.min(10, t));
             int n = lanes.size();
@@ -3519,31 +3904,30 @@ public class Mod implements ClientModInitializer {
         private void drawPodium(GuiGraphicsExtractor g) {
             var font = Minecraft.getInstance().font;
             long now = System.currentTimeMillis();
-            int cx = width / 2, floor = height - 36;
-            g.fill(0, 0, width, height, 0xC0101020);
-            g.pose().pushMatrix();
-            g.pose().translate(cx, 16);
-            g.pose().scale(2.5f, 2.5f);
-            g.centeredText(font, "TOP 3", 0, 0, 0xFFFFD700);
-            g.pose().popMatrix();
-            int[] offset = {0, -90, 90}, tall = {62, 42, 28}, colors = {0xFFFFC400, 0xFFC0C7CF, 0xFFCD7F32};
-            for (int place = 0; place < Math.min(3, ranked.size()); place++) {
-                String name = ranked.get(place);
-                int x = cx + offset[place], top = floor - tall[place];
-                rounded(g, x - 38, top, 76, tall[place], colors[place]);
-                g.fill(x - 38, top, x + 38, top + 3, 0x80FFFFFF);
-                g.centeredText(font, "#" + (place + 1), x, top + tall[place] / 2 - 4, 0xFF222222);
-                int jump = (int) (Math.abs(Math.sin(now / 190.0 + place * 1.3)) * (16 - place * 3));
-                avatar(g, name, x + (int) (Math.sin(now / 260.0 + place) * 6), top - jump, 2f, now / 90.0 + place);
-                rounded(g, x - font.width(name) / 2 - 4, floor + 4, font.width(name) + 8, 13, 0xCC000000);
-                g.centeredText(font, name, x, floor + 7, colors[place]);
+            camera(width, height, Math.sin(now / 2400.0) * 0.28, 4.5, 15);
+            sky(g, width, height, 0xFFB06AB3, 0xFFFFD194, 0xFF6D4C7D);
+            double[] x = {0, -4.2, 4.2}, tall = {2.6, 1.7, 1.1};
+            int[] colors = {0xFFFFC400, 0xFFCFD8DC, 0xFFCD7F32};
+            // spotlights
+            for (int k = 0; k < 3; k++) {
+                double[] low = project(x[k], tall[k], 0);
+                double beam = low[0] + Math.sin(now / 900.0 + k * 2) * 60;
+                polygon(g, new double[][]{{beam - 8, 0}, {beam + 8, 0}, {low[0] + low[2] * 1.6, low[1]}, {low[0] - low[2] * 1.6, low[1]}}, 0x30FFFFFF);
             }
-            for (int i = 0; confetti && i < 150; i++) {
-                int x = (i * 97 + (int) (Math.sin(now / 300.0 + i) * 8)) % Math.max(1, width);
-                int y = (int) ((now / (6 + i % 6) + i * 41) % Math.max(1, height));
-                g.fill(x, y, x + 3, y + 5, THEMES[i % THEMES.length]);
+            for (int place = Math.min(3, ranked.size()) - 1; place >= 0; place--) {
+                cube(g, x[place] - 1.7, 0, -1.4, x[place] + 1.7, tall[place], 1.4, 0xFFECEFF1);
+                cube(g, x[place] - 1.85, tall[place], -1.55, x[place] + 1.85, tall[place] + 0.3, 1.55, colors[place]);
+                cube(g, x[place] - 0.6, tall[place] * 0.25, -1.45, x[place] + 0.6, tall[place] * 0.75, -1.4, colors[place]);
+                double jump = Math.abs(Math.sin(now / 200.0 + place * 1.3)) * (1.1 - place * 0.25);
+                actor(g, ranked.get(place), x[place], tall[place] + 0.3 + jump, 0, now / 95.0 + place, colors[place]);
             }
-            g.centeredText(font, "Press ESC to close", cx, height - 11, 0xFFAAAAAA);
+            for (int i = 0; confetti && i < 170; i++) {
+                int cx = (i * 97 + (int) (Math.sin(now / 300.0 + i) * 10)) % Math.max(1, width);
+                int cy = (int) ((now / (6 + i % 6) + i * 41) % Math.max(1, height));
+                int wide = 2 + (int) (Math.abs(Math.sin(now / 110.0 + i)) * 4);
+                g.fill(cx, cy, cx + wide, cy + 4, THEMES[i % THEMES.length]);
+            }
+            g.centeredText(font, "Press ESC to close", width / 2, height - 11, 0xFFFFFFFF);
         }
 
         private float boardX() { return Math.max(0, Math.min(width - 70 * bs[6], bx[6] * width)); }
