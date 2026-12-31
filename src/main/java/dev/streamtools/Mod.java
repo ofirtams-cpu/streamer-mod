@@ -13,6 +13,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.ClickEvent;
@@ -409,6 +410,14 @@ public class Mod implements ClientModInitializer {
 
     static void startAuction() {
         if (picked.isEmpty()) { say("§cChoose an item first"); return; }
+        if (needValue && auctionValue <= 0) {
+            wantPrice = true;
+            String item = picked.getHoverName().getString();
+            var p = Minecraft.getInstance().player;
+            if (p != null) p.sendSystemMessage(Component.literal("§eSet a value first. Check the price of " + item + " ")
+                    .append(link("§a[Open /ah]", new ClickEvent.SuggestCommand("/ah " + item.toLowerCase(Locale.ROOT)))));
+            return;
+        }
         if (auctionOn) refunds(null);
         removeStands();
         standsUntil = 0;
@@ -416,6 +425,8 @@ public class Mod implements ClientModInitializer {
         auctionName = pickedCount + "x " + (customName.isEmpty() ? picked.getHoverName().getString() : customName);
         bids.clear();
         paid.clear();
+        rejected.clear();
+        wantPrice = false;
         lastBidders.clear();
         bid = 0;
         bidder = null;
@@ -426,6 +437,8 @@ public class Mod implements ClientModInitializer {
         auctionEnd = startedAt + auctionSeconds * 1000L;
         play(1);
         if (auctionValue > 0) say("§eAuction value " + fmt(auctionValue) + ": there are no overbids");
+        if (auctionStack) say("§eBids stack: your payments add up");
+        if (auctionValue > 0 && startPrice > auctionValue) say("§cThe start price is higher than the value, so no bid can count");
     }
 
     static void stopAuction() {
@@ -467,6 +480,7 @@ public class Mod implements ClientModInitializer {
         String problem = auctionFrozen ? " bid while paused " : auctionValue > 0 && offer > auctionValue ? " paid over the value (no overbids) "
                 : !auctionStack && v < startPrice ? " is below the start price " : null;
         if (problem != null) {
+            rejected.computeIfAbsent(name, k -> new ArrayList<>()).add(v);
             if (p != null) p.sendSystemMessage(Component.literal("§e" + name + problem + fmt(v) + " ")
                     .append(link("§c[Refund]", new ClickEvent.SuggestCommand("/pay " + name + " " + compact(v)))));
             return;
@@ -574,6 +588,45 @@ public class Mod implements ClientModInitializer {
 
     static void bind(String name, Runnable action) {
         binds.add(new Bind(key(name, InputConstants.UNKNOWN.getValue()), action));
+    }
+
+    static final Map<String, List<Double>> rejected = new HashMap<>();
+    static boolean needValue = true, wantPrice, podium = true;
+
+    // refunding a payment that never counted leaves the bid alone
+    static boolean refundRejected(String name, double v) {
+        List<Double> list = rejected.get(name);
+        if (!auctionOn || list == null) return false;
+        for (int i = 0; i < list.size(); i++)
+            if (Math.abs(list.get(i) - v) <= v * 0.005) {
+                list.remove(i);
+                paid.merge(name, -v, Double::sum);
+                return true;
+            }
+        return false;
+    }
+
+    // reads the cheapest price for the chosen item while /ah is open
+    static void readPrice() {
+        if (!wantPrice || picked.isEmpty() || !(Minecraft.getInstance().gui.screen() instanceof AbstractContainerScreen<?> open)) return;
+        double best = 0;
+        for (var slot : open.getMenu().slots) {
+            ItemStack stack = slot.getItem();
+            if (stack.isEmpty() || stack.getItem() != picked.getItem()) continue;
+            var lore = stack.get(DataComponents.LORE);
+            if (lore == null) continue;
+            for (Component line : lore.lines()) {
+                String text = line.getString();
+                Matcher m = MONEY.matcher(text);
+                if (!text.toLowerCase(Locale.ROOT).contains("price") || !m.find()) continue;
+                double each = amount(m.group(1)) / Math.max(1, stack.getCount());
+                if (each > 0 && (best == 0 || each < best)) best = each;
+            }
+        }
+        if (best == 0) return;
+        wantPrice = false;
+        auctionValue = best * pickedCount;
+        say("§aValue set from /ah: " + fmt(auctionValue) + ". Now start the auction.");
     }
 
     // screen boxes: profit, taxes, minigame, timer, top payers (positions are fractions of the screen)
@@ -1254,7 +1307,7 @@ public class Mod implements ClientModInitializer {
         for (int stripe = (int) (now / 80 % 8); stripe < filled - 3; stripe += 8) g.fill(8 + stripe, 29, 11 + stripe, 34, 0x60FFFFFF);
         rounded(g, 8, 38, w - 16, 12, 0xFF120C22);
         g.centeredText(font, how, w / 2, 40, 0xFFB9FF9E);
-        g.text(font, auction ? (bidder == null ? "Start " + fmt(startPrice) : "Top " + fmt(bid)) : "Surprise game", 8, 53, 0xFFBBBBBB, true);
+        g.text(font, auction ? (bidder == null ? "Start " + fmt(startPrice) : "Top " + fmt(bid)) + (auctionStack ? "  BIDS STACK" : "") : "Surprise game", 8, 53, 0xFFBBBBBB, true);
         String count = auction ? lastBidders.size() + " bidding" : players.size() + (maxEntries > 0 ? "/" + maxEntries : "") + " joined";
         g.text(font, count, w - 8 - font.width(count), 53, 0xFF55FF88, true);
         if (auction) {
@@ -1423,7 +1476,7 @@ public class Mod implements ClientModInitializer {
         if (seen.size() > 5) seen.remove(5);
         Matcher got = GOT.matcher(s), sent = SENT.matcher(s), bought = BOUGHT.matcher(s);
         Matcher back = PAID.matcher(s);
-        if (back.find()) refundBid(back.group(1), amount(back.group(2)));
+        if (back.find() && !refundRejected(back.group(1), amount(back.group(2)))) refundBid(back.group(1), amount(back.group(2)));
         boolean selling = fromSell(s);
         if (got.find()) {
             String name = got.group(1);
@@ -1579,6 +1632,7 @@ public class Mod implements ClientModInitializer {
         }
         hold();
         lastTickAt = now;
+        readPrice();
         claimTick();
         if (auctionOn && now >= auctionEnd) finishAuction();
         int remaining = (int) ((end - now + 999) / 1000);
@@ -1669,7 +1723,7 @@ public class Mod implements ClientModInitializer {
     static void save() {
         Properties p = new Properties();
         String[][] values = {{"channel", channel}, {"prize", prize}, {"day", day}, {"earned", "" + earned},
-                {"spent", "" + spent}, {"tax", "" + tax}, {"payConfirm", "" + payConfirm}, {"payMin", "" + payMin}, {"payStyle", "" + payColor}, {"paySize", "" + paySize}, {"armor", "" + armor}, {"hideUnit", "" + hideUnit}, {"hideNumber", "" + hideNumber}, {"timerSeconds", "" + timerSeconds}, {"nameColor", "" + nameColor}, {"priceColor", "" + priceColor}, {"gameSounds", "" + gameSounds}, {"startSound", "" + startSound}, {"joinSound", "" + joinSound}, {"bidSound", "" + bidSound}, {"countSound", "" + countSound}, {"drumSound", "" + drumSound}, {"bigSound", "" + bigSound}, {"payNumber", "" + payNumber}, {"payUnit", "" + payUnit}, {"countSell", "" + countSell}, {"countAh", "" + countAh}, {"countBuy", "" + countBuy}, {"countOrder", "" + countOrder}, {"countIn", "" + countIn}, {"countOut", "" + countOut}, {"animations", "" + animations}, {"animOpen", "" + animOpen}, {"animClose", "" + animClose}, {"animIntro", "" + animIntro}, {"animWinner", "" + animWinner}, {"animMoney", "" + animMoney}, {"animPopup", "" + animPopup}, {"animStyle", "" + animStyle}, {"animSpeed", "" + animSpeed}, {"autoStart", "" + autoStart}, {"claimOn", "" + claimOn}, {"bitsAlerts", "" + bitsAlerts}, {"subAlerts", "" + subAlerts}, {"raidAlerts", "" + raidAlerts}, {"paymentFx", "" + paymentFx}, {"auctionStack", "" + auctionStack}, {"taxOnIn", "" + taxOnIn}, {"taxOnOut", "" + taxOnOut}, {"claimSeconds", "" + claimSeconds}, {"claimSay", "" + claimSay}, {"tabOrder", join(tabOrder)}, {"auctionSeconds", "" + auctionSeconds}, {"smallWin", "" + smallWin}, {"bigWin", "" + bigWin}, {"nukeWin", "" + nukeWin}, {"profitFancy", "" + profitFancy}, {"profitGraph", "" + profitGraph}, {"profitInOut", "" + profitInOut}, {"profitFrame", "" + profitFrame}, {"profitTitle", profitTitle}, {"accentRgb", "" + accentRgb}, {"payRgb", "" + payRgb}, {"nameRgb", "" + nameRgb}, {"priceRgb", "" + priceRgb}, {"tabRgb", join(tabRgb)}, {"soundPick", join(soundPick)}, {"soundPitch", join(soundPitch)}, {"menuStyle", join(menuStyle)}, {"joinCommand", joinCommand}, {"paySound", "" + paySound}, {"winSound", "" + winSound}, {"tabColor", join(tabColor)}, {"taxPercent", "" + taxPercent},
+                {"spent", "" + spent}, {"tax", "" + tax}, {"payConfirm", "" + payConfirm}, {"payMin", "" + payMin}, {"payStyle", "" + payColor}, {"paySize", "" + paySize}, {"armor", "" + armor}, {"hideUnit", "" + hideUnit}, {"hideNumber", "" + hideNumber}, {"timerSeconds", "" + timerSeconds}, {"nameColor", "" + nameColor}, {"priceColor", "" + priceColor}, {"gameSounds", "" + gameSounds}, {"startSound", "" + startSound}, {"joinSound", "" + joinSound}, {"bidSound", "" + bidSound}, {"countSound", "" + countSound}, {"drumSound", "" + drumSound}, {"bigSound", "" + bigSound}, {"payNumber", "" + payNumber}, {"payUnit", "" + payUnit}, {"countSell", "" + countSell}, {"countAh", "" + countAh}, {"countBuy", "" + countBuy}, {"countOrder", "" + countOrder}, {"countIn", "" + countIn}, {"countOut", "" + countOut}, {"animations", "" + animations}, {"animOpen", "" + animOpen}, {"animClose", "" + animClose}, {"animIntro", "" + animIntro}, {"animWinner", "" + animWinner}, {"animMoney", "" + animMoney}, {"animPopup", "" + animPopup}, {"animStyle", "" + animStyle}, {"animSpeed", "" + animSpeed}, {"autoStart", "" + autoStart}, {"claimOn", "" + claimOn}, {"bitsAlerts", "" + bitsAlerts}, {"subAlerts", "" + subAlerts}, {"raidAlerts", "" + raidAlerts}, {"paymentFx", "" + paymentFx}, {"auctionStack", "" + auctionStack}, {"taxOnIn", "" + taxOnIn}, {"taxOnOut", "" + taxOnOut}, {"claimSeconds", "" + claimSeconds}, {"claimSay", "" + claimSay}, {"needValue", "" + needValue}, {"podium", "" + podium}, {"tabOrder", join(tabOrder)}, {"auctionSeconds", "" + auctionSeconds}, {"smallWin", "" + smallWin}, {"bigWin", "" + bigWin}, {"nukeWin", "" + nukeWin}, {"profitFancy", "" + profitFancy}, {"profitGraph", "" + profitGraph}, {"profitInOut", "" + profitInOut}, {"profitFrame", "" + profitFrame}, {"profitTitle", profitTitle}, {"accentRgb", "" + accentRgb}, {"payRgb", "" + payRgb}, {"nameRgb", "" + nameRgb}, {"priceRgb", "" + priceRgb}, {"tabRgb", join(tabRgb)}, {"soundPick", join(soundPick)}, {"soundPitch", join(soundPitch)}, {"menuStyle", join(menuStyle)}, {"joinCommand", joinCommand}, {"paySound", "" + paySound}, {"winSound", "" + winSound}, {"tabColor", join(tabColor)}, {"taxPercent", "" + taxPercent},
                 {"hideUnder", "" + hideUnder}, {"entry", "" + entrySeconds}, {"game", "" + gameSeconds},
                 {"max", "" + maxEntries}, {"mode", "" + joinMode}, {"theme", "" + theme}, {"opacity", "" + opacity},
                 {"size", "" + boxSize}, {"racers", "" + racers}, {"winSound", "" + winSound}, {"paySound", "" + paySound},
@@ -1732,6 +1786,8 @@ public class Mod implements ClientModInitializer {
             taxOnOut = Boolean.parseBoolean(p.getProperty("taxOnOut", "true"));
             claimSeconds = (int) num(p, "claimSeconds", 30);
             claimSay = Boolean.parseBoolean(p.getProperty("claimSay", "true"));
+            needValue = Boolean.parseBoolean(p.getProperty("needValue", "true"));
+            podium = Boolean.parseBoolean(p.getProperty("podium", "true"));
             split(p.getProperty("tabOrder"), tabOrder);
             auctionSeconds = (int) num(p, "auctionSeconds", 120);
             smallWin = num(p, "smallWin", 1e8);
@@ -1931,6 +1987,7 @@ public class Mod implements ClientModInitializer {
                 case 8 -> {
                     section("CUTSCENES");
                     full("Confetti: " + (confetti ? "ON" : "OFF"), DARK, () -> confetti = !confetti);
+                    full("Top 3 podium: " + (podium ? "ON" : "OFF"), DARK, () -> podium = !podium);
                     full("Cinema bars: " + (bars ? "ON" : "OFF"), DARK, () -> bars = !bars);
                 }
                 case 9 -> {
@@ -2054,6 +2111,7 @@ public class Mod implements ClientModInitializer {
             field("Auction time (10m)", "" + auctionSeconds, v -> auctionSeconds = parseTime(v, 5, auctionSeconds));
             field("Value (0 = none)", compact(auctionValue), v -> auctionValue = amount(v));
             full("Stack payments: " + (auctionStack ? "ON" : "OFF"), DARK, () -> auctionStack = !auctionStack);
+            full("Must set a value: " + (needValue ? "ON" : "OFF"), DARK, () -> needValue = !needValue);
             pair("Start auction", GREEN, () -> { startAuction(); onClose(); },
                     "Stop auction", RED, Mod::stopAuction);
             section("TIME");
@@ -2202,10 +2260,6 @@ public class Mod implements ClientModInitializer {
                 rounded(g, b.x(), b.y(), b.w(), b.h(), b.color());
                 if (b.over(mouseX, mouseY)) {
                     rounded(g, b.x(), b.y(), b.w(), b.h(), 0x30FFFFFF);
-                    if (tab != 11 && cycles(b.label())) {
-                        int half = Math.min(35, b.w() / 4);
-                        rounded(g, b.x() + b.w() / 2 - half, b.y() + 1, half * 2, b.h() - 2, 0x30FFFFFF);
-                    }
                     g.fill(b.x() + 3, b.y() + b.h() - 2, b.x() + b.w() - 3, b.y() + b.h() - 1, accent());
                 }
                 g.centeredText(font, b.label(), b.x() + b.w() / 2, b.y() + (b.h() - 8) / 2, 0xFFFFFFFF);
@@ -2307,7 +2361,7 @@ public class Mod implements ClientModInitializer {
             if (scrollY == 0) return false;
             read();
             for (Btn b : new ArrayList<>(buttons))
-                if (tab != 11 && b.over(mouseX, mouseY) && Math.abs(mouseX - b.x() - b.w() / 2.0) < Math.min(35, b.w() / 4.0)
+                if (tab != 11 && b.over(mouseX, mouseY) && Math.abs(mouseX - b.x() - b.w() / 2.0) < Math.min(60, b.w() * 0.35)
                         && cycles(b.label())) {
                     dir = scrollY < 0 ? 1 : -1;
                     b.action().run();
@@ -2758,6 +2812,7 @@ public class Mod implements ClientModInitializer {
             }
             g.pose().popMatrix();
             drawBoard(g, t);
+            if (podium && t >= 11) drawPodium(g);
             if (System.currentTimeMillis() - escAt < 2500)
                 g.centeredText(font, "Press ESC again to end it early", this.width / 2, this.height - 30, 0xFFFF5555);
             if (t >= 10.5) reveal();
@@ -3446,7 +3501,7 @@ public class Mod implements ClientModInitializer {
             }
             // drum roll that gets faster near the end
             if (t > 0 && t < 10 && ticks % (t > 7 ? 3 : 8) == 0) play(6);
-            if (System.currentTimeMillis() - began > (6 + gameSeconds) * 1000L) Minecraft.getInstance().gui.setScreen(null);
+            if (System.currentTimeMillis() - began > (6 + gameSeconds + (podium ? 7 : 0)) * 1000L) Minecraft.getInstance().gui.setScreen(null);
         }
 
         private boolean dragging;
@@ -3459,6 +3514,36 @@ public class Mod implements ClientModInitializer {
         public void onClose() {
             if (done || System.currentTimeMillis() - escAt < 2500) super.onClose();
             else escAt = System.currentTimeMillis();
+        }
+
+        private void drawPodium(GuiGraphicsExtractor g) {
+            var font = Minecraft.getInstance().font;
+            long now = System.currentTimeMillis();
+            int cx = width / 2, floor = height - 36;
+            g.fill(0, 0, width, height, 0xC0101020);
+            g.pose().pushMatrix();
+            g.pose().translate(cx, 16);
+            g.pose().scale(2.5f, 2.5f);
+            g.centeredText(font, "TOP 3", 0, 0, 0xFFFFD700);
+            g.pose().popMatrix();
+            int[] offset = {0, -90, 90}, tall = {62, 42, 28}, colors = {0xFFFFC400, 0xFFC0C7CF, 0xFFCD7F32};
+            for (int place = 0; place < Math.min(3, ranked.size()); place++) {
+                String name = ranked.get(place);
+                int x = cx + offset[place], top = floor - tall[place];
+                rounded(g, x - 38, top, 76, tall[place], colors[place]);
+                g.fill(x - 38, top, x + 38, top + 3, 0x80FFFFFF);
+                g.centeredText(font, "#" + (place + 1), x, top + tall[place] / 2 - 4, 0xFF222222);
+                int jump = (int) (Math.abs(Math.sin(now / 190.0 + place * 1.3)) * (16 - place * 3));
+                avatar(g, name, x + (int) (Math.sin(now / 260.0 + place) * 6), top - jump, 2f, now / 90.0 + place);
+                rounded(g, x - font.width(name) / 2 - 4, floor + 4, font.width(name) + 8, 13, 0xCC000000);
+                g.centeredText(font, name, x, floor + 7, colors[place]);
+            }
+            for (int i = 0; confetti && i < 150; i++) {
+                int x = (i * 97 + (int) (Math.sin(now / 300.0 + i) * 8)) % Math.max(1, width);
+                int y = (int) ((now / (6 + i % 6) + i * 41) % Math.max(1, height));
+                g.fill(x, y, x + 3, y + 5, THEMES[i % THEMES.length]);
+            }
+            g.centeredText(font, "Press ESC to close", cx, height - 11, 0xFFAAAAAA);
         }
 
         private float boardX() { return Math.max(0, Math.min(width - 70 * bs[6], bx[6] * width)); }
