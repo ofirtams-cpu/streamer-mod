@@ -35,6 +35,14 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.client.renderer.PlayerSkinRenderCache;
 import net.minecraft.client.renderer.RenderPipelines;
 import org.joml.Matrix3x2f;
+import com.mojang.authlib.GameProfile;
+import net.minecraft.client.player.RemotePlayer;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.world.entity.player.PlayerSkin;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.item.component.ResolvableProfile;
 
@@ -632,6 +640,332 @@ public class Mod implements ClientModInitializer {
 
     static boolean threeD = true;
 
+    // ===== real builds: blocks and players that exist only on this computer =====
+    static boolean realWorld = false;
+
+    static final class Stage {
+        static boolean running;
+        private static final Map<BlockPos, BlockState> built = new LinkedHashMap<>();
+        private static final List<RemotePlayer> actors = new ArrayList<>();
+        private static List<String> ranked, lanes;
+        private static ArmorStand camera;
+        private static ClientLevel level;
+        private static BlockPos origin;
+        private static Game type;
+        private static int style, ticks, outs;
+        private static double radius;
+        private static float health;
+
+        private static BlockState state(String name) {
+            return BuiltInRegistries.BLOCK.getValue(Identifier.fromNamespaceAndPath("minecraft", name)).defaultBlockState();
+        }
+
+        // only empty air is ever replaced, so nothing real gets covered up
+        private static void put(int x, int y, int z, String block) {
+            BlockPos pos = origin.offset(x, y, z);
+            BlockState old = level.getBlockState(pos);
+            if (!old.isAir()) return;
+            built.put(pos, old);
+            level.setBlock(pos, state(block), 18);
+        }
+
+        private static boolean race() {
+            return type == Game.RACE || type == Game.DUCK || type == Game.ROCKET || type == Game.SPRINT;
+        }
+
+        private static int mode() {
+            return switch (type) {
+                case LAVA -> 1; case LAST -> 2; case CHESTS -> 3; case BOMB, BALLOON -> 4; case HOLD -> 6;
+                case HAZARD -> new int[]{1, 3, 4, 1, 3, 4, 1, 5, 6, 7}[style];
+                default -> 0;
+            };
+        }
+
+        static boolean begin(Game game, List<String> order) {
+            var mc = Minecraft.getInstance();
+            if (mc.level == null || mc.player == null || running) return false;
+            level = mc.level;
+            type = game;
+            style = variant;
+            ranked = new ArrayList<>(order.subList(0, Math.min(30, order.size())));
+            lanes = new ArrayList<>(ranked);
+            Collections.shuffle(lanes);
+            origin = mc.player.blockPosition().above(35);
+            radius = Math.min(11, Math.max(6, Math.sqrt(lanes.size()) * 2.2));
+            health = mc.player.getHealth();
+            ticks = 0;
+            outs = 0;
+            build();
+            for (int i = 0; i < lanes.size(); i++) actors.add(actor(lanes.get(i), -772000 - i));
+            camera = new ArmorStand(level, origin.getX(), origin.getY() + 10, origin.getZ() - 20);
+            camera.setId(-773000);
+            camera.setNoGravity(true);
+            camera.setInvisible(true);
+            level.addEntity(camera);
+            running = true;
+            update();
+            mc.setCameraEntity(camera);
+            return true;
+        }
+
+        private static RemotePlayer actor(String name, int id) {
+            GameProfile profile = new GameProfile(UUID.randomUUID(), name);
+            RemotePlayer player = new RemotePlayer(level, profile) {
+                @Override
+                public PlayerSkin getSkin() {
+                    skinOf(name);
+                    return skinCache != null ? skinCache.getOrDefault(ResolvableProfile.createUnresolved(name)).playerSkin() : super.getSkin();
+                }
+            };
+            player.setId(id);
+            player.setNoGravity(true);
+            level.addEntity(player);
+            return player;
+        }
+
+        private static void build() {
+            int mode = mode(), r = (int) Math.ceil(radius);
+            boolean ice = type == Game.HAZARD && (style == 3 || style == 9);
+            String floor = ice ? "packed_ice" : mode == 1 ? "polished_blackstone_bricks" : mode == 3 ? "cobblestone"
+                    : mode == 2 ? "deepslate_tiles" : type == Game.PVP ? "smooth_sandstone" : "stone_bricks";
+            String sea = mode == 1 && !ice && type != Game.HAZARD ? "lava" : "water";
+            // the sea and what holds it in
+            for (int x = -24; x <= 24; x++)
+                for (int z = -18; z <= 24; z++) {
+                    put(x, -7, z, "dark_prismarine");
+                    put(x, -6, z, Math.abs(x) == 24 || z == -18 || z == 24 ? "dark_prismarine" : sea);
+                }
+            if (race()) {
+                boolean water = type == Game.DUCK || type == Game.SPRINT && (style == 3 || style == 7);
+                int half = lanes.size();
+                for (int x = -20; x <= 20; x++) {
+                    for (int z = -half; z < half; z++)
+                        put(x, -1, z, x == 16 ? (z & 1) == 0 ? "white_concrete" : "black_concrete"
+                                : water ? "blue_stained_glass" : (z & 2) == 0 ? "dirt_path" : "coarse_dirt");
+                    put(x, -1, -half - 1, "oak_planks");
+                    put(x, -1, half, "oak_planks");
+                    put(x, 0, half, "oak_fence");
+                    if (x % 5 == 0) put(x, 1, half, "lantern");
+                }
+                for (int y = 0; y < 6; y++) {
+                    put(16, y, -half - 1, "red_concrete");
+                    put(16, y, half, "red_concrete");
+                }
+                for (int z = -half - 1; z <= half; z++) put(16, 6, z, "gold_block");
+            } else {
+                for (int x = -r; x <= r; x++)
+                    for (int z = -r; z <= r; z++) {
+                        double far = Math.sqrt(x * x + z * z);
+                        if (far > radius) continue;
+                        boolean edge = far > radius - 1.3;
+                        put(x, -1, z, edge ? ice ? "blue_ice" : "red_concrete" : floor);
+                        if (far > radius - 2.5) put(x, -2, z, (x + z & 3) == 0 ? "sea_lantern" : "prismarine_bricks");
+                        put(x, -3, z, "dark_prismarine");
+                    }
+                // four gates like the ones at a shrine
+                for (int side : new int[]{-1, 1})
+                    for (int depth : new int[]{-1, 1}) {
+                        int gx = side * (r - 1), gz = depth * (r + 2);
+                        if (depth < 0) continue;
+                        for (int y = -5; y <= 5; y++) {
+                            put(gx - 2, y, gz, "red_concrete");
+                            put(gx + 2, y, gz, "red_concrete");
+                        }
+                        for (int x = -2; x <= 2; x++) put(gx + x, 4, gz, "red_concrete");
+                        for (int x = -3; x <= 3; x++) put(gx + x, 6, gz, "black_concrete");
+                        put(gx - 2, 7, gz, "glowstone");
+                        put(gx + 2, 7, gz, "glowstone");
+                    }
+            }
+            // islands with trees in the distance
+            island(-19, 14, ice);
+            island(18, 18, ice);
+            island(0, 22, ice);
+        }
+
+        private static void island(int cx, int cz, boolean ice) {
+            for (int x = -4; x <= 4; x++)
+                for (int z = -3; z <= 3; z++) {
+                    int high = 3 - (Math.abs(x) + Math.abs(z)) / 2;
+                    for (int y = -5; y < -4 + high; y++) put(cx + x, y, cz + z, y == -5 + high ? ice ? "snow_block" : "grass_block" : "stone");
+                }
+            for (int y = -2; y <= 2; y++) put(cx, y, cz, "oak_log");
+            for (int x = -2; x <= 2; x++)
+                for (int z = -2; z <= 2; z++)
+                    for (int y = 1; y <= 3; y++)
+                        if (Math.abs(x) + Math.abs(z) + Math.abs(y - 2) <= 3) put(cx + x, y, cz + z, ice ? "snow_block" : "cherry_leaves");
+        }
+
+        private static double outTime(int rank) { return 10 - (rank - 1) * 8.0 / Math.max(1, lanes.size() - 1); }
+
+        // -3..0 is the fly-in, 0..10 the game
+        private static double time() {
+            double t = ticks / 20.0 - 3;
+            return t > 0 ? t * 10 / gameSeconds : t;
+        }
+
+        private static void particle(net.minecraft.core.particles.ParticleOptions kind, double x, double y, double z, int amount, double spread) {
+            for (int i = 0; i < amount; i++)
+                level.addParticle(kind, x + (RANDOM.nextDouble() - 0.5) * spread, y + RANDOM.nextDouble() * spread,
+                        z + (RANDOM.nextDouble() - 0.5) * spread, 0, 0.05, 0);
+        }
+
+        private static void place(Entity entity, double x, double y, double z, float yaw) {
+            entity.setPos(x, y, z);
+            entity.setYRot(yaw);
+            entity.setYHeadRot(yaw);
+            entity.setYBodyRot(yaw);
+        }
+
+        static void update() {
+            if (!running) return;
+            var mc = Minecraft.getInstance();
+            // get out at once if anything happens to the real player
+            if (mc.level != level || mc.player == null || mc.player.hurtTime > 0 || mc.player.getHealth() < health - 0.5f
+                    || mc.gui.screen() != null && ticks > 5) {
+                stop(true);
+                return;
+            }
+            ticks++;
+            double t = time(), ox = origin.getX() + 0.5, oy = origin.getY(), oz = origin.getZ() + 0.5;
+            int n = lanes.size(), mode = mode();
+            double leader = -18;
+            for (int i = 0; i < n; i++) {
+                int rank = ranked.indexOf(lanes.get(i));
+                RemotePlayer actor = actors.get(i);
+                if (race()) {
+                    double run = Math.max(0, Math.min(10, t)), q = run / (10 + rank * 0.35);
+                    double x = -17 + 33 * (q + 0.035 * Math.sin(run * 3 + i * 2) * (1 - q));
+                    leader = Math.max(leader, x);
+                    double z = -n + i * 2 + 1;
+                    place(actor, ox + x, oy + (t > 0 && t < 10 ? Math.abs(Math.sin(ticks * 0.6 + i)) * 0.25 : 0), oz + z - 0.5, -90);
+                    if (t > 0 && t < 10 && ticks % 3 == 0) particle(ParticleTypes.CLOUD, ox + x - 1, oy + 0.2, oz + z, 1, 0.4);
+                } else {
+                    double a = i * 2.39996 + (type == Game.WHEEL ? 0 : 0), far = radius * 0.7 * Math.sqrt((i + 0.5) / n);
+                    double live = Math.max(0, Math.min(t, rank == 0 ? 10 : outTime(rank)));
+                    double x = Math.sin(a) * far + Math.sin(live * 2.1 + i) * 0.8, z = Math.cos(a) * far + Math.cos(live * 1.7 + i * 2) * 0.8;
+                    double y = 0, gone = rank == 0 ? -1 : t - outTime(rank);
+                    float yaw = (float) Math.toDegrees(Math.atan2(x, -z));
+                    if (gone > 0) {
+                        double away = Math.atan2(x, z);
+                        if (mode == 0 || mode == 4) {
+                            x += Math.sin(away) * gone * radius;
+                            z += Math.cos(away) * gone * radius;
+                            y = gone < 0.6 ? Math.sin(gone / 0.6 * Math.PI) * (mode == 4 ? 5 : 2) : -(gone - 0.6) * 9;
+                        } else if (mode == 5) y = gone * 7;
+                        else if (mode == 6) {
+                            x += Math.sin(gone * 9) * gone * 2;
+                            z += Math.cos(gone * 9) * gone * 2;
+                            y = gone * 5;
+                        } else if (mode == 1) y = -gone * gone * 7;
+                        else if (mode == 2 || mode == 3) y = gone > 0.15 ? -60 : 0;
+                        y = Math.max(y, mode == 5 || mode == 6 ? y : mode == 2 || mode == 3 ? -60 : -5.6);
+                        if (mode == 5) particle(ParticleTypes.END_ROD, ox + x, oy + y - 0.5, oz + z, 2, 1);
+                        if (y <= -5 && y > -6) particle(ParticleTypes.SPLASH, ox + x, oy - 4.8, oz + z, 20, 1.5);
+                    }
+                    place(actor, ox + x, oy + y, oz + z, yaw);
+                    if (type == Game.PVP && gone <= 0 && t > 0 && (ticks + i * 3) % 7 == 0) {
+                        actor.swing(InteractionHand.MAIN_HAND);
+                        particle(ParticleTypes.CRIT, ox + x, oy + 1, oz + z, 5, 1);
+                    }
+                }
+                actor.calculateEntityAnimation(false);
+            }
+            // knock-out moment
+            int gone = 0;
+            for (int rank = 1; rank < n; rank++) if (t >= outTime(rank)) gone++;
+            if (!race() && gone > outs) {
+                outs = gone;
+                int i = lanes.indexOf(ranked.get(n - gone));
+                var who = actors.get(i);
+                particle(mode == 4 || mode == 3 ? ParticleTypes.EXPLOSION : mode == 1 ? ParticleTypes.FLAME
+                        : mode == 2 ? ParticleTypes.END_ROD : ParticleTypes.CLOUD, who.getX(), who.getY() + 0.5, who.getZ(), mode == 4 ? 3 : 40, 1.5);
+                if (mode == 2) for (int k = 0; k < 40; k++) particle(ParticleTypes.END_ROD, who.getX(), who.getY() + k * 0.4, who.getZ(), 2, 0.4);
+                play(5);
+            }
+            if (t >= 10 && ticks % 8 == 0)
+                particle(ParticleTypes.FIREWORK, ox + (RANDOM.nextDouble() - 0.5) * 14, oy + 4, oz + (RANDOM.nextDouble() - 0.5) * 10, 30, 2);
+            // camera: fly in, circle the arena, then go to the winner
+            double cx, cy, cz, lx, ly, lz;
+            if (race()) {
+                double follow = Math.max(-14, Math.min(12, leader - 4));
+                cx = ox + follow - 3;
+                cy = oy + 6 + n * 0.35;
+                cz = oz - n - 9;
+                lx = ox + follow + 2;
+                ly = oy;
+                lz = oz;
+            } else {
+                double turn = t < 0 ? t * 0.7 : Math.sin(t * 0.35) * 0.7, far = radius + 7 + (t < 0 ? -t * 4 : 0);
+                cx = ox + Math.sin(turn) * far;
+                cz = oz - Math.cos(turn) * far;
+                cy = oy + radius * 0.75 + 2 + (t < 0 ? -t * 2 : 0);
+                lx = ox;
+                ly = oy;
+                lz = oz;
+            }
+            if (t >= 10) {
+                var winner = actors.get(lanes.indexOf(ranked.get(0)));
+                double swing = ticks * 0.03;
+                lx = winner.getX();
+                ly = winner.getY() + 1;
+                lz = winner.getZ();
+                cx = lx + Math.sin(swing) * 5;
+                cz = lz - Math.cos(swing) * 5;
+                cy = ly + 1.5;
+            }
+            double dx = lx - cx, dy = ly - cy, dz = lz - cz;
+            float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+            place(camera, cx, cy - camera.getEyeHeight(), cz, yaw);
+            camera.setXRot((float) -Math.toDegrees(Math.atan2(dy, Math.sqrt(dx * dx + dz * dz))));
+            if (t >= 10 && ticks / 20.0 > 3 + gameSeconds + 5) stop(true);
+        }
+
+        static void stop(boolean announce) {
+            if (!running) return;
+            running = false;
+            var mc = Minecraft.getInstance();
+            if (mc.player != null) mc.setCameraEntity(mc.player);
+            if (mc.level == level) {
+                camera.discard();
+                for (RemotePlayer actor : actors) actor.discard();
+                built.forEach((pos, old) -> level.setBlock(pos, old, 18));
+            }
+            actors.clear();
+            built.clear();
+            if (announce) finish(ranked.get(0));
+        }
+
+        // title card and who just went out, drawn over the real view
+        static void overlay(GuiGraphicsExtractor g) {
+            if (!running) return;
+            var font = Minecraft.getInstance().font;
+            double t = time();
+            int w = g.guiWidth(), h = g.guiHeight(), n = lanes.size();
+            g.fill(0, 0, w, 14, 0xFF000000);
+            g.fill(0, h - 14, w, h, 0xFF000000);
+            if (t < 0.8) {
+                String name = type == Game.SPRINT ? SPRINTS[style] : type == Game.HAZARD ? HAZARDS[style] : type == Game.PVP ? "Gladiators" : type.name();
+                g.pose().pushMatrix();
+                g.pose().translate(20, h * 0.66f);
+                g.pose().scale(4, 4);
+                g.text(font, name.toUpperCase(Locale.ROOT), 0, 0, 0xFFFFFFFF, true);
+                g.pose().popMatrix();
+                g.fill(20, (int) (h * 0.66f) + 40, 20 + font.width(name.toUpperCase(Locale.ROOT)) * 4, (int) (h * 0.66f) + 43, 0xFF40C4FF);
+                g.text(font, n + " players  -  playing for " + prize, 20, (int) (h * 0.66f) + 48, 0xFFFFD54F, true);
+            }
+            if (!race() && outs > 0 && outs < n) g.text(font, ranked.get(n - outs) + " is out  (" + (n - outs) + " left)", w - 150, 20, 0xFFFF7777, true);
+            if (t >= 10) {
+                g.pose().pushMatrix();
+                g.pose().translate(w / 2f, h - 60);
+                g.pose().scale(3, 3);
+                g.centeredText(font, ranked.get(0) + " WINS!", 0, 0, 0xFFFFD700);
+                g.pose().popMatrix();
+            }
+            g.text(font, "Esc to end", w - 60, h - 11, 0xFFAAAAAA, false);
+        }
+    }
+
     // screen boxes: profit, taxes, minigame, timer, top payers (positions are fractions of the screen)
     static final String[] BOXES = {"Profit", "Taxes", "Giveaway", "Timer", "Top payers", "Popups", "Live order", "Auction", "Twitch chat"};
     static final float[] bx = {0.01f, 0.01f, 0.01f, 0.45f, 0.8f, 0.4f, 0.43f, 0.01f, 0.01f}, by = {0.3f, 0.45f, 0.6f, 0.03f, 0.3f, 0.12f, 0.48f, 0.25f, 0.68f};
@@ -676,6 +1010,7 @@ public class Mod implements ClientModInitializer {
             }
             tick();
             updateStands();
+            Stage.update();
             if (pendingPay != null && mc.gui.screen() == null) {
                 mc.gui.setScreen(new Confirm(pendingPay));
                 pendingPay = null;
@@ -724,6 +1059,7 @@ public class Mod implements ClientModInitializer {
             hold();
             for (int i = 0; i < BOXES.length; i++) if (shown[i]) box(g, i, false);
             hype(g);
+            Stage.overlay(g);
             championOverlay(g);
             claimBanner(g);
             paymentEffect(g);
@@ -1669,7 +2005,7 @@ public class Mod implements ClientModInitializer {
                 // shuffle first, so the winner (index 0) is a fair pick from everyone who joined
                 List<String> order = new ArrayList<>(players);
                 Collections.shuffle(order);
-                Minecraft.getInstance().gui.setScreen(new Show(game, order));
+                if (!realWorld || !Stage.begin(game, order)) Minecraft.getInstance().gui.setScreen(new Show(game, order));
                 game = Game.NONE;
             }
             default -> { }
@@ -1735,7 +2071,7 @@ public class Mod implements ClientModInitializer {
     static void save() {
         Properties p = new Properties();
         String[][] values = {{"channel", channel}, {"prize", prize}, {"day", day}, {"earned", "" + earned},
-                {"spent", "" + spent}, {"tax", "" + tax}, {"payConfirm", "" + payConfirm}, {"payMin", "" + payMin}, {"payStyle", "" + payColor}, {"paySize", "" + paySize}, {"armor", "" + armor}, {"hideUnit", "" + hideUnit}, {"hideNumber", "" + hideNumber}, {"timerSeconds", "" + timerSeconds}, {"nameColor", "" + nameColor}, {"priceColor", "" + priceColor}, {"gameSounds", "" + gameSounds}, {"startSound", "" + startSound}, {"joinSound", "" + joinSound}, {"bidSound", "" + bidSound}, {"countSound", "" + countSound}, {"drumSound", "" + drumSound}, {"bigSound", "" + bigSound}, {"payNumber", "" + payNumber}, {"payUnit", "" + payUnit}, {"countSell", "" + countSell}, {"countAh", "" + countAh}, {"countBuy", "" + countBuy}, {"countOrder", "" + countOrder}, {"countIn", "" + countIn}, {"countOut", "" + countOut}, {"animations", "" + animations}, {"animOpen", "" + animOpen}, {"animClose", "" + animClose}, {"animIntro", "" + animIntro}, {"animWinner", "" + animWinner}, {"animMoney", "" + animMoney}, {"animPopup", "" + animPopup}, {"animStyle", "" + animStyle}, {"animSpeed", "" + animSpeed}, {"autoStart", "" + autoStart}, {"claimOn", "" + claimOn}, {"bitsAlerts", "" + bitsAlerts}, {"subAlerts", "" + subAlerts}, {"raidAlerts", "" + raidAlerts}, {"paymentFx", "" + paymentFx}, {"auctionStack", "" + auctionStack}, {"taxOnIn", "" + taxOnIn}, {"taxOnOut", "" + taxOnOut}, {"claimSeconds", "" + claimSeconds}, {"claimSay", "" + claimSay}, {"needValue", "" + needValue}, {"podium", "" + podium}, {"threeD", "" + threeD}, {"tabOrder", join(tabOrder)}, {"auctionSeconds", "" + auctionSeconds}, {"smallWin", "" + smallWin}, {"bigWin", "" + bigWin}, {"nukeWin", "" + nukeWin}, {"profitFancy", "" + profitFancy}, {"profitGraph", "" + profitGraph}, {"profitInOut", "" + profitInOut}, {"profitFrame", "" + profitFrame}, {"profitTitle", profitTitle}, {"accentRgb", "" + accentRgb}, {"payRgb", "" + payRgb}, {"nameRgb", "" + nameRgb}, {"priceRgb", "" + priceRgb}, {"tabRgb", join(tabRgb)}, {"soundPick", join(soundPick)}, {"soundPitch", join(soundPitch)}, {"menuStyle", join(menuStyle)}, {"joinCommand", joinCommand}, {"paySound", "" + paySound}, {"winSound", "" + winSound}, {"tabColor", join(tabColor)}, {"taxPercent", "" + taxPercent},
+                {"spent", "" + spent}, {"tax", "" + tax}, {"payConfirm", "" + payConfirm}, {"payMin", "" + payMin}, {"payStyle", "" + payColor}, {"paySize", "" + paySize}, {"armor", "" + armor}, {"hideUnit", "" + hideUnit}, {"hideNumber", "" + hideNumber}, {"timerSeconds", "" + timerSeconds}, {"nameColor", "" + nameColor}, {"priceColor", "" + priceColor}, {"gameSounds", "" + gameSounds}, {"startSound", "" + startSound}, {"joinSound", "" + joinSound}, {"bidSound", "" + bidSound}, {"countSound", "" + countSound}, {"drumSound", "" + drumSound}, {"bigSound", "" + bigSound}, {"payNumber", "" + payNumber}, {"payUnit", "" + payUnit}, {"countSell", "" + countSell}, {"countAh", "" + countAh}, {"countBuy", "" + countBuy}, {"countOrder", "" + countOrder}, {"countIn", "" + countIn}, {"countOut", "" + countOut}, {"animations", "" + animations}, {"animOpen", "" + animOpen}, {"animClose", "" + animClose}, {"animIntro", "" + animIntro}, {"animWinner", "" + animWinner}, {"animMoney", "" + animMoney}, {"animPopup", "" + animPopup}, {"animStyle", "" + animStyle}, {"animSpeed", "" + animSpeed}, {"autoStart", "" + autoStart}, {"claimOn", "" + claimOn}, {"bitsAlerts", "" + bitsAlerts}, {"subAlerts", "" + subAlerts}, {"raidAlerts", "" + raidAlerts}, {"paymentFx", "" + paymentFx}, {"auctionStack", "" + auctionStack}, {"taxOnIn", "" + taxOnIn}, {"taxOnOut", "" + taxOnOut}, {"claimSeconds", "" + claimSeconds}, {"claimSay", "" + claimSay}, {"needValue", "" + needValue}, {"podium", "" + podium}, {"threeD", "" + threeD}, {"realWorld", "" + realWorld}, {"tabOrder", join(tabOrder)}, {"auctionSeconds", "" + auctionSeconds}, {"smallWin", "" + smallWin}, {"bigWin", "" + bigWin}, {"nukeWin", "" + nukeWin}, {"profitFancy", "" + profitFancy}, {"profitGraph", "" + profitGraph}, {"profitInOut", "" + profitInOut}, {"profitFrame", "" + profitFrame}, {"profitTitle", profitTitle}, {"accentRgb", "" + accentRgb}, {"payRgb", "" + payRgb}, {"nameRgb", "" + nameRgb}, {"priceRgb", "" + priceRgb}, {"tabRgb", join(tabRgb)}, {"soundPick", join(soundPick)}, {"soundPitch", join(soundPitch)}, {"menuStyle", join(menuStyle)}, {"joinCommand", joinCommand}, {"paySound", "" + paySound}, {"winSound", "" + winSound}, {"tabColor", join(tabColor)}, {"taxPercent", "" + taxPercent},
                 {"hideUnder", "" + hideUnder}, {"entry", "" + entrySeconds}, {"game", "" + gameSeconds},
                 {"max", "" + maxEntries}, {"mode", "" + joinMode}, {"theme", "" + theme}, {"opacity", "" + opacity},
                 {"size", "" + boxSize}, {"racers", "" + racers}, {"winSound", "" + winSound}, {"paySound", "" + paySound},
@@ -1801,6 +2137,7 @@ public class Mod implements ClientModInitializer {
             needValue = Boolean.parseBoolean(p.getProperty("needValue", "true"));
             podium = Boolean.parseBoolean(p.getProperty("podium", "true"));
             threeD = Boolean.parseBoolean(p.getProperty("threeD", "true"));
+            realWorld = Boolean.parseBoolean(p.getProperty("realWorld", "false"));
             split(p.getProperty("tabOrder"), tabOrder);
             auctionSeconds = (int) num(p, "auctionSeconds", 120);
             smallWin = num(p, "smallWin", 1e8);
@@ -2001,6 +2338,7 @@ public class Mod implements ClientModInitializer {
                     section("CUTSCENES");
                     full("Confetti: " + (confetti ? "ON" : "OFF"), DARK, () -> confetti = !confetti);
                     full("Top 3 podium: " + (podium ? "ON" : "OFF"), DARK, () -> podium = !podium);
+                    full("Real world builds: " + (realWorld ? "ON" : "OFF"), realWorld ? GREEN : DARK, () -> realWorld = !realWorld);
                     full("3D games: " + (threeD ? "ON" : "OFF"), DARK, () -> threeD = !threeD);
                     full("Cinema bars: " + (bars ? "ON" : "OFF"), DARK, () -> bars = !bars);
                 }
