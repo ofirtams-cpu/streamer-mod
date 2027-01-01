@@ -2764,13 +2764,22 @@ public class Mod implements ClientModInitializer {
                 by[6] = (float) Math.max(0, (mouseY - dragY) / this.height);
             }
             int n = lanes.size();
-            float zoom = threeD ? 1 : Math.max(1, n / 10f);
+            float zoom = threeD ? (float) Minecraft.getInstance().getWindow().getGuiScale() / 2f : Math.max(1, n / 10f);
             int width = (int) (this.width * 2 * zoom), height = (int) (this.height * 2 * zoom);
             float shake = System.currentTimeMillis() - shakeAt < 300 ? (float) Math.sin(System.currentTimeMillis() / 18.0) * 4 : 0;
             g.pose().pushMatrix();
             g.pose().scale(0.5f / zoom, 0.5f / zoom);
             g.pose().translate(shake, 0);
             scene(g, width, height, t);
+            if (threeD) {
+                // labels and effects on top go back to the normal text size
+                g.pose().popMatrix();
+                g.pose().pushMatrix();
+                g.pose().scale(0.5f, 0.5f);
+                g.pose().translate(shake, 0);
+                width = this.width * 2;
+                height = this.height * 2;
+            }
             if (!threeD && elimination()) for (int i = 0; i < n; i++) {
                 int rank = ranked.indexOf(lanes.get(i));
                 if (rank == 0) continue;
@@ -2840,6 +2849,18 @@ public class Mod implements ClientModInitializer {
             midY = height * 0.56;
         }
 
+        // text and small details grow with the canvas so they stay readable
+        private float ui() { return viewH / 540f; }
+
+        private void label(GuiGraphicsExtractor g, String text, double x, double y, float size, int color) {
+            var font = Minecraft.getInstance().font;
+            g.pose().pushMatrix();
+            g.pose().translate((float) x, (float) y);
+            g.pose().scale(size * ui(), size * ui());
+            g.centeredText(font, text, 0, 0, color);
+            g.pose().popMatrix();
+        }
+
         // world to screen: {x, y, pixels per block, depth}
         private double[] project(double x, double y, double z) {
             double xr = x * Math.cos(camA) - z * Math.sin(camA), zr = x * Math.sin(camA) + z * Math.cos(camA);
@@ -2854,7 +2875,7 @@ public class Mod implements ClientModInitializer {
                 top = Math.min(top, p[1]);
                 bottom = Math.max(bottom, p[1]);
             }
-            for (int y = (int) Math.max(0, top); y < Math.min(viewH, bottom); y += 2) {
+            for (int y = (int) Math.max(0, top); y < Math.min(viewH, bottom); y++) {
                 double left = Double.MAX_VALUE, right = -Double.MAX_VALUE, row = y + 1;
                 for (int i = 0; i < points.length; i++) {
                     double[] a = points[i], b = points[(i + 1) % points.length];
@@ -2863,7 +2884,7 @@ public class Mod implements ClientModInitializer {
                     left = Math.min(left, x);
                     right = Math.max(right, x);
                 }
-                if (right > left) g.fill((int) Math.max(0, left), y, (int) Math.min(viewW, right), y + 2, color);
+                if (right > left) g.fill((int) Math.max(0, Math.round(left)), y, (int) Math.min(viewW, Math.round(right)), y + 1, color);
             }
         }
 
@@ -2900,9 +2921,14 @@ public class Mod implements ClientModInitializer {
             }
             float size = (float) (p[2] * 2.0 / 32);
             avatar(g, name, (int) p[0], (int) p[1], size, swing);
-            int ty = (int) (p[1] - size * 32) - 14, w = font.width(name);
-            rounded(g, (int) p[0] - w / 2 - 3, ty - 2, w + 6, 12, 0x99000000);
-            g.centeredText(font, name, (int) p[0], ty, tag);
+            float u = ui();
+            int ty = (int) (p[1] - size * 32 - 14 * u), w = font.width(name);
+            g.pose().pushMatrix();
+            g.pose().translate((float) p[0], ty);
+            g.pose().scale(u, u);
+            rounded(g, -w / 2 - 3, -2, w + 6, 12, 0x99000000);
+            g.centeredText(font, name, 0, 0, tag);
+            g.pose().popMatrix();
         }
 
         private void sky(GuiGraphicsExtractor g, int width, int height, int top, int bottom, int ground) {
@@ -2914,7 +2940,7 @@ public class Mod implements ClientModInitializer {
             for (int k = 0; k < 90; k++) {
                 int y = horizon + 3 + (k * k * 7) % Math.max(1, height - horizon - 4);
                 int x = (int) ((k * 197 + now / (20 + k % 30)) % (width + 60)) - 30;
-                g.fill(x, y, x + 10 + (y - horizon) / 8, y + 2, 0x44FFFFFF);
+                g.fill(x, y, x + (int) (10 * ui()) + (y - horizon) / 8, y + Math.max(1, (int) (1.5f * ui())), 0x44FFFFFF);
             }
             for (int k = 0; k < 40; k++)
                 g.fill((int) ((k * 131 + now / 60) % width), (int) ((k * 53 + now / 90) % Math.max(1, horizon)), (int) ((k * 131 + now / 60) % width) + 2,
@@ -3040,7 +3066,8 @@ public class Mod implements ClientModInitializer {
                     double[] a = project(px, k, pz), b = project(nx, k - 1, nz);
                     for (int s = 0; s < 8; s++) {
                         int bx0 = (int) (a[0] + (b[0] - a[0]) * s / 8), by0 = (int) (a[1] + (b[1] - a[1]) * s / 8);
-                        g.fill(bx0 - 3, by0 - 3, bx0 + 3, by0 + 3, 0xFFFFF59D);
+                        int thick = (int) (3 * ui()) + 1;
+                        g.fill(bx0 - thick, by0 - thick, bx0 + thick, by0 + thick, 0xFFFFF59D);
                     }
                     px = nx;
                     pz = nz;
@@ -3182,16 +3209,16 @@ public class Mod implements ClientModInitializer {
                 g.text(font, gameName(), 0, 0, 0xFFFFFFFF, false);
                 g.pose().popMatrix();
                 int under = (int) (height * 0.66f + scale * 10) + 4;
-                g.fill(width / 22 - slide, under, width / 22 - slide + (int) (font.width(gameName()) * scale), under + 3, 0xFF40C4FF);
+                g.fill(width / 22 - slide, under, width / 22 - slide + (int) (font.width(gameName()) * scale), under + (int) (3 * ui()), 0xFF40C4FF);
                 g.pose().pushMatrix();
-                g.pose().translate(width / 22f - slide, under + 9);
-                g.pose().scale(2, 2);
+                g.pose().translate(width / 22f - slide, under + 9 * ui());
+                g.pose().scale(2 * ui(), 2 * ui());
                 g.text(font, lanes.size() + " players  -  playing for " + prize, 0, 0, 0xFFFFD54F, true);
                 g.pose().popMatrix();
                 if (t < 0) {
                     g.pose().pushMatrix();
                     g.pose().translate(width / 2f, height * 0.16f);
-                    g.pose().scale(7, 7);
+                    g.pose().scale(7 * ui(), 7 * ui());
                     g.centeredText(font, "" + (int) Math.ceil(-t), 0, 0, accent());
                     g.pose().popMatrix();
                 }
@@ -3904,6 +3931,10 @@ public class Mod implements ClientModInitializer {
         private void drawPodium(GuiGraphicsExtractor g) {
             var font = Minecraft.getInstance().font;
             long now = System.currentTimeMillis();
+            float real = (float) Minecraft.getInstance().getWindow().getGuiScale();
+            int width = (int) (this.width * real), height = (int) (this.height * real);
+            g.pose().pushMatrix();
+            g.pose().scale(1 / real, 1 / real);
             camera(width, height, Math.sin(now / 2400.0) * 0.28, 4.5, 15);
             sky(g, width, height, 0xFFB06AB3, 0xFFFFD194, 0xFF6D4C7D);
             double[] x = {0, -4.2, 4.2}, tall = {2.6, 1.7, 1.1};
@@ -3927,7 +3958,8 @@ public class Mod implements ClientModInitializer {
                 int wide = 2 + (int) (Math.abs(Math.sin(now / 110.0 + i)) * 4);
                 g.fill(cx, cy, cx + wide, cy + 4, THEMES[i % THEMES.length]);
             }
-            g.centeredText(font, "Press ESC to close", width / 2, height - 11, 0xFFFFFFFF);
+            label(g, "Press ESC to close", width / 2.0, height - 12 * ui(), 1, 0xFFFFFFFF);
+            g.pose().popMatrix();
         }
 
         private float boardX() { return Math.max(0, Math.min(width - 70 * bs[6], bx[6] * width)); }
