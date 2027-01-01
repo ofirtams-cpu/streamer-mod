@@ -34,6 +34,7 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.client.renderer.PlayerSkinRenderCache;
 import net.minecraft.client.renderer.RenderPipelines;
+import org.joml.Matrix3x2f;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.item.component.ResolvableProfile;
 
@@ -991,6 +992,15 @@ public class Mod implements ClientModInitializer {
                 } catch (Exception e) { /* not readable */ }
             }
         return null;
+    }
+
+    static Identifier skinOf(String name) {
+        if (!skinSearched) {
+            skinSearched = true;
+            skinCache = findCache(Minecraft.getInstance(), 0);
+        }
+        if (skinCache == null) return null;
+        return skinCache.getOrDefault(ResolvableProfile.createUnresolved(name)).playerSkin().body().texturePath();
     }
 
     static void part(GuiGraphicsExtractor g, Identifier skin, int x, int y, int u, int v, int w, int h) {
@@ -2894,14 +2904,82 @@ public class Mod implements ClientModInitializer {
             return out;
         }
 
-        // a solid block; only the sides facing the camera are drawn
+        private static Identifier tex(String block) {
+            return Identifier.fromNamespaceAndPath("minecraft", "textures/block/" + block + ".png");
+        }
+
+        // corners: top-left, top-right, bottom-left as seen from outside. Faces turned away are skipped.
+        private void quad(GuiGraphicsExtractor g, Identifier image, double[] tl, double[] tr, double[] bl,
+                int u, int v, int w, int h, int texW, int texH, int color) {
+            float ux = (float) (tr[0] - tl[0]) / w, uy = (float) (tr[1] - tl[1]) / w;
+            float vx = (float) (bl[0] - tl[0]) / h, vy = (float) (bl[1] - tl[1]) / h;
+            if (ux * vy - uy * vx <= 0) return;
+            g.pose().pushMatrix();
+            g.pose().mul(new Matrix3x2f(ux, uy, vx, vy, (float) tl[0], (float) tl[1]));
+            g.blit(RenderPipelines.GUI_TEXTURED, image, 0, 0, u, v, w, h, texW, texH, color);
+            g.pose().popMatrix();
+        }
+
+        private static int light(int color, double amount) { return shade(color, amount); }
+
+        // one side of a block, tiled so the pixels stay square on long shapes
+        private void side(GuiGraphicsExtractor g, Identifier image, double[] a, double[] b, double[] c, int color) {
+            int across = (int) Math.max(1, Math.round(Math.sqrt(sq(b[0] - a[0]) + sq(b[1] - a[1]) + sq(b[2] - a[2]))));
+            int down = (int) Math.max(1, Math.round(Math.sqrt(sq(c[0] - a[0]) + sq(c[1] - a[1]) + sq(c[2] - a[2]))));
+            for (int i = 0; i < across; i++)
+                for (int j = 0; j < down; j++) {
+                    double[] tl = mix(a, b, c, (double) i / across, (double) j / down);
+                    double[] tr = mix(a, b, c, (double) (i + 1) / across, (double) j / down);
+                    double[] bl = mix(a, b, c, (double) i / across, (double) (j + 1) / down);
+                    quad(g, image, project(tl[0], tl[1], tl[2]), project(tr[0], tr[1], tr[2]), project(bl[0], bl[1], bl[2]),
+                            0, 0, 16, 16, 16, 16, color);
+                }
+        }
+
+        private static double sq(double v) { return v * v; }
+
+        private static double[] mix(double[] a, double[] b, double[] c, double u, double v) {
+            return new double[]{a[0] + (b[0] - a[0]) * u + (c[0] - a[0]) * v, a[1] + (b[1] - a[1]) * u + (c[1] - a[1]) * v,
+                    a[2] + (b[2] - a[2]) * u + (c[2] - a[2]) * v};
+        }
+
+        private void block(GuiGraphicsExtractor g, String name, double x0, double y0, double z0, double x1, double y1, double z1, int tint) {
+            Identifier image = tex(name);
+            double[] a = {x0, y0, z0}, b = {x1, y0, z0}, c = {x0, y1, z0}, d = {x1, y1, z0};
+            double[] e = {x0, y0, z1}, f = {x1, y0, z1}, h = {x0, y1, z1}, k = {x1, y1, z1};
+            side(g, image, c, d, a, light(tint, 0.82));
+            side(g, image, k, h, f, light(tint, 0.82));
+            side(g, image, h, c, e, light(tint, 0.62));
+            side(g, image, d, k, b, light(tint, 0.62));
+            side(g, image, h, k, c, tint);
+        }
+
         private void cube(GuiGraphicsExtractor g, double x0, double y0, double z0, double x1, double y1, double z1, int color) {
-            double cx = -camD * Math.sin(camA), cz = -camD * Math.cos(camA);
-            if (cz < z0) polygon(g, new double[][]{project(x0, y0, z0), project(x1, y0, z0), project(x1, y1, z0), project(x0, y1, z0)}, shade(color, 0.78));
-            if (cz > z1) polygon(g, new double[][]{project(x0, y0, z1), project(x1, y0, z1), project(x1, y1, z1), project(x0, y1, z1)}, shade(color, 0.78));
-            if (cx < x0) polygon(g, new double[][]{project(x0, y0, z0), project(x0, y0, z1), project(x0, y1, z1), project(x0, y1, z0)}, shade(color, 0.6));
-            if (cx > x1) polygon(g, new double[][]{project(x1, y0, z0), project(x1, y0, z1), project(x1, y1, z1), project(x1, y1, z0)}, shade(color, 0.6));
-            if (camH > y1) polygon(g, new double[][]{project(x0, y1, z0), project(x1, y1, z0), project(x1, y1, z1), project(x0, y1, z1)}, color);
+            block(g, "white_concrete", x0, y0, z0, x1, y1, z1, color);
+        }
+
+        // flat animated water or lava far below
+        private void sea(GuiGraphicsExtractor g, boolean lava, double level) {
+            Identifier image = tex(lava ? "lava_still" : "water_still");
+            long now = System.currentTimeMillis();
+            int frames = lava ? 20 : 32, frame = (int) (now / (lava ? 220 : 110) % frames);
+            for (int z = 45; z >= -18; z -= 3)
+                for (int x = -36; x < 36; x += 3) {
+                    double[] tl = project(x, level, z + 3), tr = project(x + 3, level, z + 3), bl = project(x, level, z);
+                    if (tl[3] < 3 || bl[3] < 3) continue;
+                    double glint = 0.86 + 0.14 * Math.sin(x * 0.7 + z * 1.3 + now / 600.0);
+                    quad(g, image, tl, tr, bl, 0, frame * 16, 16, 16, 16, frames * 16,
+                            light(lava ? 0xFFFFFFFF : 0xFF5B7CE8, glint));
+                }
+        }
+
+        // little floating islands in the distance
+        private void island(GuiGraphicsExtractor g, double x, double z, String top, String body) {
+            for (int dx = -2; dx <= 2; dx++)
+                for (int dz = -1; dz <= 1; dz++) {
+                    int high = Math.max(0, 2 - Math.abs(dx) - Math.abs(dz) + (dx * 7 + dz * 3 & 1));
+                    for (int y = 0; y <= high; y++) block(g, y == high ? top : body, x + dx, y - 3, z + dz, x + dx + 1, y - 2, z + dz + 1, 0xFFFFFFFF);
+                }
         }
 
         private void dot(GuiGraphicsExtractor g, double x, double y, double z, double size, int color) {
@@ -2910,23 +2988,63 @@ public class Mod implements ClientModInitializer {
             g.fill((int) p[0] - r, (int) p[1] - r, (int) p[0] + r, (int) p[1] + r, color);
         }
 
+        // a point on a player: px,py,pz in skin pixels, limbs swing around their pivot height
+        private double[] bone(double x, double y, double z, double px, double py, double pz, double pivot, double bend) {
+            double dy = py - pivot, ry = pivot + dy * Math.cos(bend) - pz * Math.sin(bend), rz = dy * Math.sin(bend) + pz * Math.cos(bend);
+            double lx = px / 16.0, lz = rz / 16.0;
+            return project(x + lx * Math.cos(camA) + lz * Math.sin(camA), y + ry / 16.0, z - lx * Math.sin(camA) + lz * Math.cos(camA));
+        }
+
+        // one box of the skin: size w,h,d, its picture starts at (ox,oy)
+        private void limb(GuiGraphicsExtractor g, Identifier skin, double x, double y, double z, double x0, double y0, double z0,
+                int w, int h, int d, int ox, int oy, double pivot, double bend, double grow) {
+            double ax = x0 - grow, bx1 = x0 + w + grow, ay = y0 - grow, by1 = y0 + h + grow, az = z0 - grow, bz = z0 + d + grow;
+            double[] a = bone(x, y, z, ax, ay, az, pivot, bend), b = bone(x, y, z, bx1, ay, az, pivot, bend);
+            double[] c = bone(x, y, z, ax, by1, az, pivot, bend), dd = bone(x, y, z, bx1, by1, az, pivot, bend);
+            double[] e = bone(x, y, z, ax, ay, bz, pivot, bend), f = bone(x, y, z, bx1, ay, bz, pivot, bend);
+            double[] hh = bone(x, y, z, ax, by1, bz, pivot, bend), k = bone(x, y, z, bx1, by1, bz, pivot, bend);
+            quad(g, skin, c, dd, a, ox + d, oy + d, w, h, 64, 64, 0xFFFFFFFF);
+            quad(g, skin, k, hh, f, ox + d + w + d, oy + d, w, h, 64, 64, 0xFFCCCCCC);
+            quad(g, skin, hh, c, e, ox, oy + d, d, h, 64, 64, 0xFFB0B0B0);
+            quad(g, skin, dd, k, b, ox + d + w, oy + d, d, h, 64, 64, 0xFFB0B0B0);
+            quad(g, skin, hh, k, c, ox + d, oy, w, d, 64, 64, 0xFFFFFFFF);
+        }
+
         // a player standing in the world, with a shadow and a name over their head
         private void actor(GuiGraphicsExtractor g, String name, double x, double y, double z, double swing, int tag) {
             var font = Minecraft.getInstance().font;
-            double[] p = project(x, y, z);
             if (y >= -0.1 && y < 3) {
                 double[] s = project(x, 0.02, z);
                 int rx = (int) (0.55 * s[2]), ry = Math.max(1, rx / 3);
-                g.fill((int) s[0] - rx, (int) s[1] - ry, (int) s[0] + rx, (int) s[1] + ry, 0x66000000);
+                disc(g, (int) s[0], (int) s[1], ry, 0x55000000);
+                g.fill((int) s[0] - rx, (int) s[1] - ry / 2, (int) s[0] + rx, (int) s[1] + ry / 2, 0x44000000);
             }
-            float size = (float) (p[2] * 2.0 / 32);
-            avatar(g, name, (int) p[0], (int) p[1], size, swing);
+            Identifier skin = skinOf(name);
+            if (skin != null) {
+                double walk = Math.sin(swing) * (swing == 0 ? 0 : 0.8);
+                // the side further from the camera goes first
+                boolean leftFirst = project(x - 0.4 * Math.cos(camA), y, z + 0.4 * Math.sin(camA))[3]
+                        > project(x + 0.4 * Math.cos(camA), y, z - 0.4 * Math.sin(camA))[3];
+                limb(g, skin, x, y, z, -4, 0, -2, 4, 12, 4, 0, 16, 12, walk, 0);
+                limb(g, skin, x, y, z, 0, 0, -2, 4, 12, 4, 16, 48, 12, -walk, 0);
+                if (leftFirst) limb(g, skin, x, y, z, -8, 12, -2, 4, 12, 4, 40, 16, 22, -walk, 0);
+                else limb(g, skin, x, y, z, 4, 12, -2, 4, 12, 4, 32, 48, 22, walk, 0);
+                limb(g, skin, x, y, z, -4, 12, -2, 8, 12, 4, 16, 16, 12, 0, 0);
+                if (leftFirst) limb(g, skin, x, y, z, 4, 12, -2, 4, 12, 4, 32, 48, 22, walk, 0);
+                else limb(g, skin, x, y, z, -8, 12, -2, 4, 12, 4, 40, 16, 22, -walk, 0);
+                limb(g, skin, x, y, z, -4, 24, -4, 8, 8, 8, 0, 0, 24, 0, 0);
+                limb(g, skin, x, y, z, -4, 24, -4, 8, 8, 8, 32, 0, 24, 0, 0.5);
+            } else {
+                double[] p = project(x, y, z);
+                avatar(g, name, (int) p[0], (int) p[1], (float) (p[2] / 16), swing);
+            }
+            double[] above = project(x, y + 2.35, z);
             float u = ui();
-            int ty = (int) (p[1] - size * 32 - 14 * u), w = font.width(name);
+            int w = font.width(name);
             g.pose().pushMatrix();
-            g.pose().translate((float) p[0], ty);
+            g.pose().translate((float) above[0], (float) (above[1] - 10 * u));
             g.pose().scale(u, u);
-            rounded(g, -w / 2 - 3, -2, w + 6, 12, 0x99000000);
+            g.fill(-w / 2 - 2, -2, w / 2 + 2, 10, 0x88000000);
             g.centeredText(font, name, 0, 0, tag);
             g.pose().popMatrix();
         }
@@ -2956,48 +3074,57 @@ public class Mod implements ClientModInitializer {
             };
         }
 
+        private void gate(GuiGraphicsExtractor g, double x, double z) {
+            block(g, "red_concrete", x - 2.1, -3, z - 0.3, x - 1.5, 4.5, z + 0.3, 0xFFFFFFFF);
+            block(g, "red_concrete", x + 1.5, -3, z - 0.3, x + 2.1, 4.5, z + 0.3, 0xFFFFFFFF);
+            block(g, "red_concrete", x - 2.4, 3.4, z - 0.2, x + 2.4, 3.9, z + 0.2, 0xFFFFFFFF);
+            block(g, "black_concrete", x - 3, 4.5, z - 0.4, x + 3, 5.1, z + 0.4, 0xFFFFFFFF);
+            block(g, "glowstone", x - 2.2, 5.1, z - 0.4, x - 1.4, 5.9, z + 0.4, 0xFFFFFFFF);
+            block(g, "glowstone", x + 1.4, 5.1, z - 0.4, x + 2.2, 5.9, z + 0.4, 0xFFFFFFFF);
+            dot(g, x - 1.8, 5.5, z, 2.2, 0x33FFD54F);
+            dot(g, x + 1.8, 5.5, z, 2.2, 0x33FFD54F);
+        }
+
         private void arena3d(GuiGraphicsExtractor g, int width, int height, double t) {
             int mode = mode(), n = lanes.size();
             boolean ice = type == Game.HAZARD && (style == 3 || style == 9);
-            double radius = Math.max(6, Math.sqrt(n) * 2.2), clock = System.currentTimeMillis() / 1000.0;
+            double radius = Math.min(12, Math.max(6, Math.sqrt(n) * 2.2)), clock = System.currentTimeMillis() / 1000.0;
             double spin = t < 0 ? t * 0.55 : Math.sin(t * 0.33) * 0.55;
             double zoom = t < 0 ? 1.5 + Math.min(1, -t / 3) : 1.5;
             camera(width, height, spin, radius * 0.95 * zoom / 1.5 + 2, radius * zoom + 4);
             int ground = mode == 1 && !ice ? 0xFFD84315 : ice ? 0xFF81D4FA : mode == 3 ? 0xFF3E2723 : mode == 5 ? 0xFF1B5E20 : 0xFF3F51B5;
             sky(g, width, height, mode == 2 ? 0xFF1C2331 : mode == 1 ? 0xFF4A148C : 0xFF7B4FA0,
                     mode == 2 ? 0xFF546E7A : mode == 1 ? 0xFFFF7043 : 0xFFFFC371, ground);
-            // the platform
-            double[][] rim = new double[8][], floor = new double[8][];
-            double[][] corners = new double[8][];
-            for (int k = 0; k < 8; k++) {
-                double a = k * Math.PI / 4 + Math.PI / 8;
-                corners[k] = new double[]{Math.sin(a) * radius, Math.cos(a) * radius};
-                rim[k] = project(corners[k][0], 0, corners[k][1]);
-                floor[k] = project(corners[k][0] * 0.88, 0.01, corners[k][1] * 0.88);
-            }
-            for (int k = 0; k < 8; k++) {
-                double[] a = corners[k], b = corners[(k + 1) % 8];
-                double mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2;
-                if (mx * (-camD * Math.sin(camA) - mx) + mz * (-camD * Math.cos(camA) - mz) <= 0) continue;
-                polygon(g, new double[][]{project(a[0], -2.5, a[1]), project(b[0], -2.5, b[1]), rim[(k + 1) % 8], rim[k]},
-                        shade(ice ? 0xFFB3E5FC : 0xFF546E7A, 0.55 + 0.08 * k));
-            }
-            polygon(g, rim, ice ? 0xFFE1F5FE : 0xFFC62828);
-            polygon(g, floor, ice ? 0xFFB3E5FC : mode == 3 ? 0xFF8D6E63 : 0xFF9E9E9E);
-            for (double line = -radius * 0.7; line <= radius * 0.71; line += radius * 0.233) {
-                polygon(g, new double[][]{project(line, 0.02, -radius * 0.7), project(line + 0.08, 0.02, -radius * 0.7),
-                        project(line + 0.08, 0.02, radius * 0.7), project(line, 0.02, radius * 0.7)}, 0x55000000);
-                polygon(g, new double[][]{project(-radius * 0.7, 0.02, line), project(radius * 0.7, 0.02, line),
-                        project(radius * 0.7, 0.02, line + 0.08), project(-radius * 0.7, 0.02, line + 0.08)}, 0x55000000);
-            }
-            // glowing gates around the arena, the far ones only so they don't block the view
+            sea(g, mode == 1 && !ice, -3.2);
+            String floorBlock = ice ? "packed_ice" : mode == 1 ? "polished_blackstone_bricks" : mode == 3 ? "cobblestone"
+                    : mode == 2 ? "deepslate_tiles" : type == Game.PVP ? "sandstone_top" : "stone_bricks";
+            String edgeBlock = ice ? "blue_ice" : mode == 1 ? "nether_bricks" : mode == 3 ? "mossy_cobblestone" : "red_concrete";
+            island(g, -radius - 12, 14, ice ? "snow" : "moss_block", "stone");
+            island(g, radius + 9, 20, ice ? "snow" : "moss_block", "cobblestone");
+            // glowing gates behind the platform
             for (int k = 0; k < 4; k++) {
-                double a = k * Math.PI / 2 + Math.PI / 4, gx = Math.sin(a) * (radius + 1.2), gz = Math.cos(a) * (radius + 1.2);
+                double a = k * Math.PI / 2 + Math.PI / 4, gx = Math.sin(a) * (radius + 1.5), gz = Math.cos(a) * (radius + 1.5);
                 if (project(gx, 0, gz)[3] < project(0, 0, 0)[3]) continue;
-                cube(g, gx - 0.3, -2.5, gz - 0.3, gx + 0.3, 5, gz + 0.3, 0xFFB71C1C);
-                cube(g, gx - 1.1, 5, gz - 0.4, gx + 1.1, 5.6, gz + 0.4, 0xFF212121);
-                dot(g, gx, 6.1, gz, 0.8, 0xFFFFE082);
-                dot(g, gx, 6.1, gz, 1.6, 0x44FFE082);
+                gate(g, gx, gz);
+            }
+            // the platform, built block by block from the back to the front
+            List<double[]> cells = new ArrayList<>();
+            int reach = (int) Math.ceil(radius);
+            for (int bx0 = -reach; bx0 < reach; bx0++)
+                for (int bz = -reach; bz < reach; bz++) {
+                    double far = Math.sqrt(sq(bx0 + 0.5) + sq(bz + 0.5));
+                    if (far <= radius) cells.add(new double[]{bx0, bz, far, project(bx0 + 0.5, 0, bz + 0.5)[3]});
+                }
+            cells.sort((a, b) -> Double.compare(b[3], a[3]));
+            for (double[] cell : cells) {
+                double bx0 = cell[0], bz = cell[1];
+                boolean edge = cell[2] > radius - 1.2;
+                if (edge) {
+                    block(g, (int) (bx0 + bz) % 4 == 0 ? "glowstone" : "prismarine_bricks", bx0, -2, bz, bx0 + 1, -1, bz + 1, 0xFFFFFFFF);
+                    block(g, ice ? "packed_ice" : "dark_prismarine", bx0, -1, bz, bx0 + 1, 0, bz + 1, 0xFFFFFFFF);
+                }
+                Identifier image = tex(edge ? edgeBlock : floorBlock);
+                quad(g, image, project(bx0, 0.001, bz + 1), project(bx0 + 1, 0.001, bz + 1), project(bx0, 0.001, bz), 0, 0, 16, 16, 16, 16, 0xFFFFFFFF);
             }
             // where everybody is right now
             double[][] spot = new double[n][];
@@ -3041,7 +3168,7 @@ public class Mod implements ClientModInitializer {
                     disc(g, (int) b[0], (int) b[1], (int) (b[2] * 0.7), COLORS[i % 8]);
                     disc(g, (int) (b[0] - b[2] * 0.25), (int) (b[1] - b[2] * 0.25), (int) (b[2] * 0.15), 0x99FFFFFF);
                 }
-                if (!vanished) actor(g, name, x, y, z, 0, gone > 0 ? 0xFFFF7777 : 0xFFFFFFFF);
+                if (!vanished) actor(g, name, x, y, z, gone > 0 || t > 0 && t < 10 && mode != 8 ? t * 9 + i : 0, gone > 0 ? 0xFFFF7777 : 0xFFFFFFFF);
                 if (type == Game.PVP && gone <= 0 && t > 0 && t < 10) {
                     double[] hand = project(x + 0.6, y + 1.1, z);
                     g.pose().pushMatrix();
@@ -3122,8 +3249,13 @@ public class Mod implements ClientModInitializer {
             if (!rockets) {
                 for (int i = 0; i < n; i++) {
                     double z0 = -half + i * 2 * half / n, z1 = -half + (i + 1) * 2 * half / n;
-                    int colour = water ? i % 2 == 0 ? 0xFF1E88E5 : 0xFF2196F3 : i % 2 == 0 ? 0xFFB07D4F : 0xFFC08A5A;
-                    polygon(g, new double[][]{project(-18 - shift, 0, z0), project(20 - shift, 0, z0), project(20 - shift, 0, z1), project(-18 - shift, 0, z1)}, colour);
+                    Identifier lane = tex(water ? "water_still" : i % 2 == 0 ? "dirt_path_top" : "coarse_dirt");
+                    int tint = water ? i % 2 == 0 ? 0xFF4A6FE0 : 0xFF5B86F0 : 0xFFFFFFFF;
+                    int frame = water ? (int) (System.currentTimeMillis() / 110 % 32) : 0;
+                    for (int cell = -19; cell < 21; cell += 2) {
+                        double[] tl = project(cell - shift, 0, z1), tr = project(cell + 2 - shift, 0, z1), bl = project(cell - shift, 0, z0);
+                        if (tl[3] > 2 && bl[3] > 2) quad(g, lane, tl, tr, bl, 0, frame * 16, 16, 16, 16, water ? 512 : 16, tint);
+                    }
                 }
                 for (int cell = 0; cell < 12; cell++)
                     for (int col = 0; col < 2; col++) {
@@ -3131,7 +3263,11 @@ public class Mod implements ClientModInitializer {
                         polygon(g, new double[][]{project(x0, 0.02, z0), project(x0 + 0.6, 0.02, z0), project(x0 + 0.6, 0.02, z1), project(x0, 0.02, z1)},
                                 (cell + col) % 2 == 0 ? 0xFFFFFFFF : 0xFF212121);
                     }
-                for (double post = -16; post <= 18; post += 4) cube(g, post - shift, 0, half + 0.6, post - shift + 0.3, 1.2, half + 0.9, 0xFFEEEEEE);
+                for (double post = -18; post <= 18; post += 4) {
+                    block(g, "oak_planks", post - shift, 0, half + 0.6, post - shift + 0.4, 1.3, half + 1, 0xFFFFFFFF);
+                    block(g, "oak_planks", post - shift, 0.8, half + 0.7, post - shift + 4, 1.05, half + 0.9, 0xFFFFFFFF);
+                    block(g, "oak_leaves", post - shift + 1, 0, half + 2.5, post - shift + 2.5, 1.5, half + 4, 0xFF6BBF59);
+                }
                 cube(g, 16.3 - shift, 0, half + 0.2, 16.9 - shift, 6, half + 0.8, 0xFFC62828);
                 cube(g, 16.3 - shift, 5.4, -half, 16.9 - shift, 6, half + 0.8, 0xFFFFD700);
             } else for (int i = 0; i < n; i++) cube(g, -half + i * 2 * half / n + 0.2, -lift - 0.6, -1, -half + (i + 1) * 2 * half / n - 0.2, -lift, 1, 0xFF616161);
@@ -3170,9 +3306,13 @@ public class Mod implements ClientModInitializer {
             double turn = landing - 2 * Math.PI * 5 * Math.pow(1 - p, 3);
             double[][] disc = new double[24][];
             for (int k = 0; k < 24; k++) disc[k] = project(Math.sin(k * Math.PI / 12) * (radius + 1), 0, Math.cos(k * Math.PI / 12) * (radius + 1));
-            polygon(g, disc, 0xFF4A148C);
-            for (int k = 0; k < 24; k += 2) polygon(g, new double[][]{disc[k], disc[(k + 1) % 24], project(0, 0.01, 0)}, 0xFF6A1B9A);
-            cube(g, -1.2, 0, -radius - 1.2, 1.2, 0.5, -radius + 1.2, 0xFFFFD700);
+            int reach = (int) radius + 1;
+            for (int bz = reach; bz >= -reach; bz--)
+                for (int bx0 = -reach; bx0 < reach; bx0++)
+                    if (sq(bx0 + 0.5) + sq(bz + 0.5) <= sq(radius + 1))
+                        quad(g, tex((bx0 + bz & 1) == 0 ? "quartz_block_side" : "purple_concrete"), project(bx0, 0, bz + 1), project(bx0 + 1, 0, bz + 1),
+                                project(bx0, 0, bz), 0, 0, 16, 16, 16, 16, 0xFFFFFFFF);
+            block(g, "gold_block", -1.2, 0, -radius - 1.2, 1.2, 0.5, -radius + 1.2, 0xFFFFFFFF);
             Integer[] order = new Integer[n];
             for (int i = 0; i < n; i++) order[i] = i;
             Arrays.sort(order, Comparator.comparingDouble(i -> Math.cos(2 * Math.PI * i / n + turn) * -1));
@@ -3937,6 +4077,7 @@ public class Mod implements ClientModInitializer {
             g.pose().scale(1 / real, 1 / real);
             camera(width, height, Math.sin(now / 2400.0) * 0.28, 4.5, 15);
             sky(g, width, height, 0xFFB06AB3, 0xFFFFD194, 0xFF6D4C7D);
+            sea(g, false, -0.6);
             double[] x = {0, -4.2, 4.2}, tall = {2.6, 1.7, 1.1};
             int[] colors = {0xFFFFC400, 0xFFCFD8DC, 0xFFCD7F32};
             // spotlights
@@ -3946,9 +4087,10 @@ public class Mod implements ClientModInitializer {
                 polygon(g, new double[][]{{beam - 8, 0}, {beam + 8, 0}, {low[0] + low[2] * 1.6, low[1]}, {low[0] - low[2] * 1.6, low[1]}}, 0x30FFFFFF);
             }
             for (int place = Math.min(3, ranked.size()) - 1; place >= 0; place--) {
-                cube(g, x[place] - 1.7, 0, -1.4, x[place] + 1.7, tall[place], 1.4, 0xFFECEFF1);
-                cube(g, x[place] - 1.85, tall[place], -1.55, x[place] + 1.85, tall[place] + 0.3, 1.55, colors[place]);
-                cube(g, x[place] - 0.6, tall[place] * 0.25, -1.45, x[place] + 0.6, tall[place] * 0.75, -1.4, colors[place]);
+                block(g, "quartz_block_side", x[place] - 1.7, 0, -1.4, x[place] + 1.7, tall[place], 1.4, 0xFFFFFFFF);
+                String metal = place == 0 ? "gold_block" : place == 1 ? "iron_block" : "copper_block";
+                block(g, metal, x[place] - 1.85, tall[place], -1.55, x[place] + 1.85, tall[place] + 0.3, 1.55, 0xFFFFFFFF);
+                block(g, metal, x[place] - 0.6, tall[place] * 0.25, -1.48, x[place] + 0.6, tall[place] * 0.75, -1.4, 0xFFFFFFFF);
                 double jump = Math.abs(Math.sin(now / 200.0 + place * 1.3)) * (1.1 - place * 0.25);
                 actor(g, ranked.get(place), x[place], tall[place] + 0.3 + jump, 0, now / 95.0 + place, colors[place]);
             }
