@@ -42,7 +42,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.world.entity.player.PlayerSkin;
-import net.minecraft.world.InteractionHand;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.item.component.ResolvableProfile;
 
@@ -865,7 +864,6 @@ public class Mod implements ClientModInitializer {
                     }
                     place(actor, ox + x, oy + y, oz + z, yaw);
                     if (type == Game.PVP && gone <= 0 && t > 0 && (ticks + i * 3) % 7 == 0) {
-                        actor.swing(InteractionHand.MAIN_HAND);
                         particle(ParticleTypes.CRIT, ox + x, oy + 1, oz + z, 5, 1);
                     }
                 }
