@@ -639,6 +639,191 @@ public class Mod implements ClientModInitializer {
 
     static boolean threeD = true;
 
+    // ===== every game gets its own build and sky =====
+    static final class Scenery {
+        // floor, edge, under, ground, shape, decoration, sky top, sky bottom, far wall colours low / middle / high
+        final String floor, edge, under, ground;
+        final int shape, decor, skyTop, skyLow;
+        final String[] walls;
+
+        private Scenery(String row) {
+            String[] p = row.split(" ");
+            floor = p[0]; edge = p[1]; under = p[2]; ground = p[3];
+            shape = Integer.parseInt(p[4]);
+            decor = Integer.parseInt(p[5]);
+            skyTop = 0xFF000000 | Integer.parseInt(p[6], 16);
+            skyLow = 0xFF000000 | Integer.parseInt(p[7], 16);
+            walls = new String[]{p[8] + "_concrete", p[9] + "_concrete", p[10] + "_concrete"};
+        }
+
+        private static final String[] HAZARD_ROWS = {
+                "oak_planks spruce_planks spruce_log water 5 7 29B6F6 E1F5FE light_blue cyan blue",
+                "blackstone netherrack basalt_side lava 7 8 1A0000 FF6F00 orange red black",
+                "sandstone red_concrete sandstone sand 1 9 FF8A65 FFF3E0 yellow orange light_blue",
+                "snow_block packed_ice blue_ice water 3 10 B3E5FC FFFFFF white light_blue blue",
+                "cobblestone iron_block stone coarse_dirt 2 11 455A64 FFB74D orange brown gray",
+                "moss_block mossy_cobblestone dirt grass_block 0 12 1B2A1B 7CB342 lime green black",
+                "stone_bricks cracked_stone_bricks deepslate_tiles lava 5 13 311B92 B39DDB magenta purple black",
+                "end_stone purpur_block obsidian moss_block 4 14 05051A 4A148C purple black black",
+                "oak_planks hay_block dirt grass_block 1 15 546E7A CFD8DC light_gray gray gray",
+                "blue_ice packed_ice snow_block snow_block 7 10 0D47A1 80DEEA cyan blue black"};
+        private static final String[] SPRINT_ROWS = {
+                "coarse_dirt oak_planks dirt grass_block 1 15 64B5F6 FFF9C4 yellow light_blue blue",
+                "sand sandstone sandstone water 1 18 26C6DA FFE0B2 orange cyan light_blue",
+                "gray_concrete white_concrete stone stone 1 5 1A237E FF8A65 orange purple blue",
+                "sand oak_planks dirt water 1 18 0288D1 B3E5FC white light_blue blue",
+                "mycelium_top mushroom_stem dirt moss_block 1 16 4A148C F48FB1 pink magenta purple",
+                "mud moss_block dirt water 1 12 33691E C5E1A5 lime green cyan",
+                "moss_block hay_block dirt grass_block 1 16 42A5F5 FFF59D yellow lime light_blue",
+                "sand dark_prismarine dark_prismarine water 1 7 01579B 4DD0E1 cyan blue blue",
+                "cobblestone oak_planks stone deepslate 1 4 12100E 5D4037 brown gray black",
+                "moss_block oak_planks dirt grass_block 1 15 81D4FA F1F8E9 lime light_blue white"};
+
+        static Scenery of(Game game, int style) {
+            return new Scenery(switch (game) {
+                case LAST -> "deepslate_tiles polished_deepslate deepslate water 3 2 0B0F1A 455A64 gray gray black";
+                case BALLOON -> "white_wool light_blue_wool white_wool water 5 3 42A5F5 E3F2FD white light_blue blue";
+                case HOLD -> "pink_wool white_wool pink_wool water 7 3 EC407A FFE0B2 orange pink purple";
+                case LAVA -> "polished_blackstone_bricks nether_bricks blackstone lava 5 1 1A0505 E65100 red brown black";
+                case BOMB -> "stone_bricks yellow_concrete stone stone 1 5 0D1B3E FF7043 orange purple blue";
+                case CHESTS -> "cobblestone mossy_cobblestone stone deepslate 1 4 0A0806 3E2723 brown black black";
+                case PVP -> "sand sandstone sandstone sand 4 6 FF7043 FFE0B2 yellow orange red";
+                case WHEEL -> "quartz_block purple_concrete purpur_block water 0 0 1A0933 AB47BC magenta purple black";
+                case HAZARD -> HAZARD_ROWS[style];
+                case SPRINT -> SPRINT_ROWS[style];
+                case RACE -> "dirt_path_top coarse_dirt dirt grass_block 1 17 42A5F5 FFE0B2 white light_blue blue";
+                case DUCK -> "moss_block oak_planks dirt water 1 7 4FC3F7 DCEDC8 lime cyan light_blue";
+                case ROCKET -> "gray_concrete iron_block stone stone 1 19 02020F 311B92 purple blue black";
+                default -> "stone_bricks red_concrete dark_prismarine water 0 0 7B4FA0 FFC371 orange pink purple";
+            });
+        }
+
+        // which cells make up the platform: disc, square, cross, diamond, ring, islands, strips, star
+        boolean inside(int x, int z, double r) {
+            double far = Math.sqrt(x * x + z * z);
+            return switch (shape) {
+                case 1 -> Math.abs(x) <= r * 0.85 && Math.abs(z) <= r * 0.85;
+                case 2 -> Math.abs(x) <= r && Math.abs(z) <= r * 0.35 || Math.abs(z) <= r && Math.abs(x) <= r * 0.35;
+                case 3 -> Math.abs(x) + Math.abs(z) <= r * 1.2;
+                case 4 -> far <= r && far >= r * 0.4;
+                case 5 -> far <= r && Math.floorMod(x, 4) < 3 && Math.floorMod(z, 4) < 3;
+                case 6 -> Math.abs(x) <= r && Math.abs(z) <= r && Math.floorMod(z, 5) < 3;
+                case 7 -> far <= r * (0.65 + 0.4 * Math.abs(Math.cos(Math.atan2(z, x) * 2.5)));
+                default -> far <= r;
+            };
+        }
+
+        // places players can stand, spread over whatever shape this is
+        List<int[]> cells(double r) {
+            List<int[]> out = new ArrayList<>();
+            int reach = (int) Math.ceil(r) + 1;
+            for (int x = -reach; x <= reach; x++)
+                for (int z = -reach; z <= reach; z++)
+                    if (inside(x, z, r - 1)) out.add(new int[]{x, z});
+            if (out.isEmpty()) out.add(new int[]{0, 0});
+            Collections.shuffle(out, new Random(shape * 31L + decor));
+            return out;
+        }
+
+        private static void fill(Map<BlockPos, String> into, int x0, int y0, int z0, int x1, int y1, int z1, String block) {
+            for (int x = x0; x <= x1; x++)
+                for (int y = y0; y <= y1; y++)
+                    for (int z = z0; z <= z1; z++) into.put(new BlockPos(x, y, z), block);
+        }
+
+        private static void cone(Map<BlockPos, String> into, int cx, int y0, int cz, int r, int high, String block, String tip) {
+            for (int y = 0; y < high; y++) {
+                int w = (int) Math.round(r * (1 - (double) y / high));
+                for (int x = -w; x <= w; x++)
+                    for (int z = -w; z <= w; z++)
+                        if (x * x + z * z <= w * w + 1) into.put(new BlockPos(cx + x, y0 + y, cz + z), y >= high - 2 ? tip : block);
+            }
+        }
+
+        private static void tree(Map<BlockPos, String> into, int x, int y, int z, String log, String leaves) {
+            fill(into, x, y, z, x, y + 4, z, log);
+            for (int a = -2; a <= 2; a++)
+                for (int b = 0; b <= 2; b++)
+                    for (int c = -2; c <= 2; c++)
+                        if (Math.abs(a) + b + Math.abs(c) <= 3 && (a != 0 || c != 0 || b > 0)) into.put(new BlockPos(x + a, y + 4 + b, z + c), leaves);
+        }
+
+        private static void tower(Map<BlockPos, String> into, int x, int z, int w, int high, String block, String window, String top) {
+            for (int y = -5; y < high; y++)
+                fill(into, x, y, z, x + w, y, z + 1, y % 3 == 1 && y > 0 ? window : block);
+            fill(into, x - 1, high, z, x + w + 1, high, z + 1, top);
+        }
+
+        // the scenery around the platform; "back" is how far behind the action it starts
+        void decorate(Map<BlockPos, String> into, int back) {
+            Random random = new Random(decor * 977L + 5);
+            int y = -5;
+            for (int side : new int[]{-1, 1}) {
+                int x = side * 14, z = back;
+                switch (decor) {
+                    case 1 -> { cone(into, side * 17, y, z + 6, 9, 13, "blackstone", "magma_block"); fill(into, side * 17, 8, z + 6, side * 17, 9, z + 6, "shroomlight"); }
+                    case 2 -> { for (int k = 0; k < 4; k++) cone(into, side * (9 + k * 4), y, z + k % 2 * 5, 2, 10 + random.nextInt(8), "deepslate", "iron_block"); }
+                    case 3 -> { for (int k = 0; k < 5; k++) { int cx = side * (6 + k * 5), cy = 2 + random.nextInt(9), cz = z + random.nextInt(6);
+                            fill(into, cx - 2, cy, cz, cx + 2, cy, cz + 1, "white_wool"); fill(into, cx - 1, cy + 1, cz, cx + 1, cy + 1, cz + 1, "white_wool"); } }
+                    case 4 -> { for (int k = 0; k < 6; k++) { int cx = side * (9 + k * 3), cz = z - 4 + random.nextInt(10);
+                            cone(into, cx, y, cz, 2, 6 + random.nextInt(8), "cobblestone", "stone"); into.put(new BlockPos(cx - side * 2, y + 3, cz), "glowstone"); } }
+                    case 5 -> { for (int k = 0; k < 4; k++) tower(into, side * (7 + k * 6), z + k % 2 * 3, 3, 5 + random.nextInt(10), "gray_concrete", "glowstone", "light_gray_concrete"); }
+                    case 6 -> { for (int k = -1; k < 5; k++) { int cx = side * (3 + k * 4); fill(into, cx, y, z + 3, cx + 1, 6, z + 4, "sandstone");
+                            fill(into, cx - 1, 7, z + 3, cx + 2, 7, z + 4, "cut_sandstone"); into.put(new BlockPos(cx, 8, z + 3), "red_wool"); } }
+                    case 7 -> { String[] coral = {"tube_coral_block", "brain_coral_block", "bubble_coral_block", "fire_coral_block", "horn_coral_block"};
+                            for (int k = 0; k < 9; k++) cone(into, side * (10 + random.nextInt(14)), y, z - 6 + random.nextInt(14), 2, 3 + random.nextInt(6), coral[k % 5], coral[(k + 2) % 5]); }
+                    case 8 -> { for (int k = 0; k < 6; k++) cone(into, side * (10 + random.nextInt(14)), y, z - 5 + random.nextInt(12), 3, 3 + random.nextInt(5), "blackstone", "magma_block"); }
+                    case 9 -> { for (int k = 0; k < 5; k++) { int cx = side * (11 + random.nextInt(11)), cz = z - 6 + random.nextInt(12);
+                            fill(into, cx, y, cz, cx + 1, y + 2 + k % 3, cz + 1, "tnt"); } cone(into, side * 19, y, z + 8, 8, 9, "sand", "sandstone"); }
+                    case 10 -> { for (int k = 0; k < 8; k++) cone(into, side * (10 + random.nextInt(15)), y, z - 4 + random.nextInt(12), 2, 5 + random.nextInt(11), "packed_ice", "snow_block"); }
+                    case 11 -> { fill(into, side * 13, y, z, side * 19, 1, z + 4, "bricks"); fill(into, side * 13, 2, z, side * 19, 2, z + 4, "dark_oak_planks");
+                            fill(into, side * 17, 3, z + 2, side * 18, 9, z + 3, "cobblestone"); into.put(new BlockPos(side * 15, -1, z - 1), "shroomlight"); }
+                    case 12 -> { for (int k = 0; k < 7; k++) tree(into, side * (9 + random.nextInt(15)), y + 1 + random.nextInt(3), z - 3 + random.nextInt(11), "dark_oak_log", "oak_leaves"); }
+                    case 13 -> { tower(into, side * 14 - 2, z + 2, 4, 11, "stone_bricks", "black_concrete", "deepslate_tiles"); fill(into, side * 14, 12, z + 2, side * 14, 15, z + 2, "oak_log");
+                            fill(into, side * 14 + 1, 14, z + 2, side * 14 + 3, 15, z + 2, "red_wool"); fill(into, -13, y, z + 4, 13, 2, z + 4, "stone_bricks"); }
+                    case 14 -> { for (int k = 0; k < 4; k++) { int cx = side * (9 + k * 5), h = 4 + random.nextInt(9); fill(into, cx, y, z + k % 2 * 5, cx, h, z + k % 2 * 5, "purpur_pillar");
+                            into.put(new BlockPos(cx, h + 1, z + k % 2 * 5), "shroomlight"); } }
+                    case 15 -> { fill(into, side * 14 - 3, y, z + 3, side * 14 + 3, 2, z + 6, "red_concrete"); for (int k = 0; k < 4; k++) fill(into, side * 14 - 3 + k, 3 + k, z + 3, side * 14 + 3 - k, 3 + k, z + 6, "spruce_planks");
+                            fill(into, side * 14 - 1, y, z + 3, side * 14 + 1, -1, z + 3, "white_concrete"); for (int k = 0; k < 4; k++) into.put(new BlockPos(side * (8 + k * 3), y + 1, z - 1), "hay_block");
+                            tree(into, side * 22, y + 1, z + 2, "oak_log", "oak_leaves"); }
+                    case 16 -> { for (int k = 0; k < 5; k++) { int cx = side * (10 + k * 4), cz = z - 2 + random.nextInt(9), h = 2 + random.nextInt(8);
+                            fill(into, cx, y, cz, cx, h, cz, "mushroom_stem"); fill(into, cx - 2, h + 1, cz - 2, cx + 2, h + 1, cz + 2, k % 2 == 0 ? "red_mushroom_block" : "brown_mushroom_block"); } }
+                    case 17 -> { for (int row = 0; row < 5; row++) { int sx = side < 0 ? -20 : 1; fill(into, sx, y, z + 2 + row * 2, sx + 19, -2 + row * 2, z + 3 + row * 2, "quartz_block");
+                            for (int x2 = sx; x2 < sx + 20; x2 += 2) into.put(new BlockPos(x2, -1 + row * 2, z + 2 + row * 2), new String[]{"red_wool", "blue_wool", "yellow_wool", "lime_wool"}[random.nextInt(4)]); } }
+                    case 18 -> { for (int k = 0; k < 3; k++) { int cx = side * (10 + k * 7), cz = z + k % 2 * 5; cone(into, cx, y, cz, 5, 4, "sand", "sand");
+                            tree(into, cx, y + 3, cz, "jungle_log", "jungle_leaves"); } }
+                    case 19 -> { for (int k = 0; k < 2; k++) { int cx = side * (13 + k * 8); fill(into, cx, y, z, cx, 12, z, "iron_block"); fill(into, cx + side, 2, z, cx + side, 2, z, "glowstone");
+                            fill(into, cx - 2, 12, z, cx + 2, 12, z, "red_concrete"); fill(into, cx - 3, y, z - 3, cx + 3, y, z + 3, "light_gray_concrete"); } }
+                    default -> { int gx = side * 9; fill(into, gx - 2, y, z, gx - 2, 5, z, "red_concrete"); fill(into, gx + 2, y, z, gx + 2, 5, z, "red_concrete");
+                            fill(into, gx - 2, 4, z, gx + 2, 4, z, "red_concrete"); fill(into, gx - 3, 6, z, gx + 3, 6, z, "black_concrete");
+                            into.put(new BlockPos(gx - 2, 7, z), "glowstone"); into.put(new BlockPos(gx + 2, 7, z), "glowstone"); }
+                }
+            }
+        }
+
+        // the platform players stand on, with its rim and what is underneath
+        Map<BlockPos, String> platform(double r) {
+            Map<BlockPos, String> into = new LinkedHashMap<>();
+            int reach = (int) Math.ceil(r) + 1;
+            for (int x = -reach; x <= reach; x++)
+                for (int z = -reach; z <= reach; z++) {
+                    if (!inside(x, z, r)) continue;
+                    boolean rim = !inside(x + 1, z, r) || !inside(x - 1, z, r) || !inside(x, z + 1, r) || !inside(x, z - 1, r);
+                    into.put(new BlockPos(x, -1, z), rim ? edge : floor);
+                    into.put(new BlockPos(x, -2, z), under);
+                    if (rim) into.put(new BlockPos(x, -3, z), under);
+                }
+            return into;
+        }
+    }
+
+    // the key the player actually has set, for on-screen text
+    static String keyName(String bindName) {
+        for (Bind b : binds)
+            if (b.key().getName().equals(bindName) && !b.key().isUnbound()) return b.key().getTranslatedKeyMessage().getString();
+        return "the menu";
+    }
+
     // ===== real builds: blocks and players that exist only on this computer =====
     static boolean realWorld = false;
 
@@ -722,77 +907,54 @@ public class Mod implements ClientModInitializer {
             return player;
         }
 
+        private static Scenery scenery;
+        private static List<int[]> cells;
+
         private static void build() {
-            int mode = mode(), r = (int) Math.ceil(radius);
-            boolean ice = type == Game.HAZARD && (style == 3 || style == 9);
-            String floor = ice ? "packed_ice" : mode == 1 ? "polished_blackstone_bricks" : mode == 3 ? "cobblestone"
-                    : mode == 2 ? "deepslate_tiles" : type == Game.PVP ? "smooth_sandstone" : "stone_bricks";
-            String sea = mode == 1 && !ice && type != Game.HAZARD ? "lava" : "water";
-            // the sea and what holds it in
-            for (int x = -24; x <= 24; x++)
-                for (int z = -18; z <= 24; z++) {
-                    put(x, -7, z, "dark_prismarine");
-                    put(x, -6, z, Math.abs(x) == 24 || z == -18 || z == 24 ? "dark_prismarine" : sea);
+            scenery = Scenery.of(type, style);
+            cells = scenery.cells(radius);
+            String sea = scenery.ground;
+            // the ground or sea below, with a rim that holds liquid in
+            for (int x = -30; x <= 30; x++)
+                for (int z = -18; z <= 28; z++) {
+                    put(x, -7, z, "stone");
+                    put(x, -6, z, Math.abs(x) == 30 || z == -18 || z == 28 ? "stone" : sea);
                 }
+            // tall colored walls far away make a different sky for every game
+            for (int y = -5; y <= 30; y++) {
+                String wall = scenery.walls[y < 4 ? 0 : y < 15 ? 1 : 2];
+                for (int x = -31; x <= 31; x++) put(x, y, 29, wall);
+                for (int z = -8; z <= 28; z++) {
+                    put(-31, y, z, wall);
+                    put(31, y, z, wall);
+                }
+            }
+            for (int k = 0; k < 90; k++)
+                put(RANDOM.nextInt(59) - 29, 10 + RANDOM.nextInt(20), 28, scenery.decor == 3 || scenery.decor == 17 ? "white_wool" : "glowstone");
+            Map<BlockPos, String> blocks = new LinkedHashMap<>();
             if (race()) {
-                boolean water = type == Game.DUCK || type == Game.SPRINT && (style == 3 || style == 7);
+                boolean water = scenery.ground.equals("water");
                 int half = lanes.size();
                 for (int x = -20; x <= 20; x++) {
                     for (int z = -half; z < half; z++)
-                        put(x, -1, z, x == 16 ? (z & 1) == 0 ? "white_concrete" : "black_concrete"
-                                : water ? "blue_stained_glass" : (z & 2) == 0 ? "dirt_path" : "coarse_dirt");
-                    put(x, -1, -half - 1, "oak_planks");
-                    put(x, -1, half, "oak_planks");
-                    put(x, 0, half, "oak_fence");
-                    if (x % 5 == 0) put(x, 1, half, "lantern");
+                        blocks.put(new BlockPos(x, -1, z), x == 16 ? (z & 1) == 0 ? "white_concrete" : "black_concrete"
+                                : water ? "blue_stained_glass" : (z & 2) == 0 ? scenery.floor : scenery.edge);
+                    blocks.put(new BlockPos(x, -1, -half - 1), "oak_planks");
+                    blocks.put(new BlockPos(x, -1, half), "oak_planks");
+                    blocks.put(new BlockPos(x, 0, half), "oak_fence");
                 }
                 for (int y = 0; y < 6; y++) {
-                    put(16, y, -half - 1, "red_concrete");
-                    put(16, y, half, "red_concrete");
+                    blocks.put(new BlockPos(16, y, -half - 1), "red_concrete");
+                    blocks.put(new BlockPos(16, y, half), "red_concrete");
                 }
-                for (int z = -half - 1; z <= half; z++) put(16, 6, z, "gold_block");
+                for (int z = -half - 1; z <= half; z++) blocks.put(new BlockPos(16, 6, z), "gold_block");
+                scenery.decorate(blocks, Math.min(16, half + 4));
             } else {
-                for (int x = -r; x <= r; x++)
-                    for (int z = -r; z <= r; z++) {
-                        double far = Math.sqrt(x * x + z * z);
-                        if (far > radius) continue;
-                        boolean edge = far > radius - 1.3;
-                        put(x, -1, z, edge ? ice ? "blue_ice" : "red_concrete" : floor);
-                        if (far > radius - 2.5) put(x, -2, z, (x + z & 3) == 0 ? "sea_lantern" : "prismarine_bricks");
-                        put(x, -3, z, "dark_prismarine");
-                    }
-                // four gates like the ones at a shrine
-                for (int side : new int[]{-1, 1})
-                    for (int depth : new int[]{-1, 1}) {
-                        int gx = side * (r - 1), gz = depth * (r + 2);
-                        if (depth < 0) continue;
-                        for (int y = -5; y <= 5; y++) {
-                            put(gx - 2, y, gz, "red_concrete");
-                            put(gx + 2, y, gz, "red_concrete");
-                        }
-                        for (int x = -2; x <= 2; x++) put(gx + x, 4, gz, "red_concrete");
-                        for (int x = -3; x <= 3; x++) put(gx + x, 6, gz, "black_concrete");
-                        put(gx - 2, 7, gz, "glowstone");
-                        put(gx + 2, 7, gz, "glowstone");
-                    }
+                blocks.putAll(scenery.platform(radius));
+                scenery.decorate(blocks, (int) radius + 4);
             }
-            // islands with trees in the distance
-            island(-19, 14, ice);
-            island(18, 18, ice);
-            island(0, 22, ice);
-        }
-
-        private static void island(int cx, int cz, boolean ice) {
-            for (int x = -4; x <= 4; x++)
-                for (int z = -3; z <= 3; z++) {
-                    int high = 3 - (Math.abs(x) + Math.abs(z)) / 2;
-                    for (int y = -5; y < -4 + high; y++) put(cx + x, y, cz + z, y == -5 + high ? ice ? "snow_block" : "grass_block" : "stone");
-                }
-            for (int y = -2; y <= 2; y++) put(cx, y, cz, "oak_log");
-            for (int x = -2; x <= 2; x++)
-                for (int z = -2; z <= 2; z++)
-                    for (int y = 1; y <= 3; y++)
-                        if (Math.abs(x) + Math.abs(z) + Math.abs(y - 2) <= 3) put(cx + x, y, cz + z, ice ? "snow_block" : "cherry_leaves");
+            blocks.forEach((pos, block) -> put(pos.getX(), pos.getY(), pos.getZ(), block.equals("mycelium_top") ? "mycelium"
+                    : block.equals("basalt_side") ? "basalt" : block.equals("dirt_path_top") ? "dirt_path" : block));
         }
 
         private static double outTime(int rank) { return 10 - (rank - 1) * 8.0 / Math.max(1, lanes.size() - 1); }
@@ -840,9 +1002,9 @@ public class Mod implements ClientModInitializer {
                     place(actor, ox + x, oy + (t > 0 && t < 10 ? Math.abs(Math.sin(ticks * 0.6 + i)) * 0.25 : 0), oz + z - 0.5, -90);
                     if (t > 0 && t < 10 && ticks % 3 == 0) particle(ParticleTypes.CLOUD, ox + x - 1, oy + 0.2, oz + z, 1, 0.4);
                 } else {
-                    double a = i * 2.39996 + (type == Game.WHEEL ? 0 : 0), far = radius * 0.7 * Math.sqrt((i + 0.5) / n);
                     double live = Math.max(0, Math.min(t, rank == 0 ? 10 : outTime(rank)));
-                    double x = Math.sin(a) * far + Math.sin(live * 2.1 + i) * 0.8, z = Math.cos(a) * far + Math.cos(live * 1.7 + i * 2) * 0.8;
+                    int[] home = cells.get(Math.floorMod(i * 97, cells.size()));
+                    double x = home[0] + Math.sin(live * 2.1 + i) * 0.35, z = home[1] + Math.cos(live * 1.7 + i * 2) * 0.35;
                     double y = 0, gone = rank == 0 ? -1 : t - outTime(rank);
                     float yaw = (float) Math.toDegrees(Math.atan2(x, -z));
                     if (gone > 0) {
@@ -1990,7 +2152,7 @@ public class Mod implements ClientModInitializer {
         if (!autoStart && !startNow && game != Game.GUESS && game != Game.MATH) {
             if (!closed) {
                 closed = true;
-                say("§eEntries closed. Start the game with G or from the menu.");
+                say("§eEntries closed. Start the game with " + keyName("Start closed giveaway") + (keyName("Start closed giveaway").equals("the menu") ? "." : " or from the menu."));
             }
             return;
         }
@@ -3421,6 +3583,54 @@ public class Mod implements ClientModInitializer {
             dot(g, x + 1.8, 5.5, z, 2.2, 0x33FFD54F);
         }
 
+        // ----- the drawn version of each game's build
+        private static String picture(String block) {
+            return switch (block) {
+                case "grass_block" -> "grass_block_top"; case "hay_block" -> "hay_block_side"; case "tnt" -> "tnt_side";
+                case "quartz_block" -> "quartz_block_side"; case "snow_block" -> "snow"; case "magma_block" -> "nether_bricks";
+                case "purpur_pillar" -> "purpur_pillar"; case "cut_sandstone" -> "cut_sandstone"; default -> block;
+            };
+        }
+
+        private final Map<String, Map<BlockPos, String>> drawnBuilds = new HashMap<>();
+
+        // only faces with nothing next to them are drawn, furthest blocks first
+        private void voxels(GuiGraphicsExtractor g, Map<BlockPos, String> blocks) {
+            List<Map.Entry<BlockPos, String>> order = new ArrayList<>(blocks.entrySet());
+            Map<BlockPos, Double> depth = new HashMap<>();
+            for (var e : order) depth.put(e.getKey(), project(e.getKey().getX() + 0.5, e.getKey().getY() + 0.5, e.getKey().getZ() + 0.5)[3]);
+            order.sort((a, b) -> Double.compare(depth.get(b.getKey()), depth.get(a.getKey())));
+            for (var e : order) {
+                BlockPos at = e.getKey();
+                if (depth.get(at) < 3) continue;
+                double x = at.getX(), y = at.getY(), z = at.getZ();
+                Identifier image = tex(picture(e.getValue()));
+                int tint = e.getValue().endsWith("leaves") ? 0xFF6BBF59 : e.getValue().equals("grass_block") ? 0xFF7CBD4B : 0xFFFFFFFF;
+                if (!blocks.containsKey(at.offset(0, 0, -1)))
+                    quad(g, image, project(x, y + 1, z), project(x + 1, y + 1, z), project(x, y, z), 0, 0, 16, 16, 16, 16, light(tint, 0.82));
+                if (!blocks.containsKey(at.offset(-1, 0, 0)))
+                    quad(g, image, project(x, y + 1, z + 1), project(x, y + 1, z), project(x, y, z + 1), 0, 0, 16, 16, 16, 16, light(tint, 0.62));
+                if (!blocks.containsKey(at.offset(1, 0, 0)))
+                    quad(g, image, project(x + 1, y + 1, z), project(x + 1, y + 1, z + 1), project(x + 1, y, z), 0, 0, 16, 16, 16, 16, light(tint, 0.62));
+                if (!blocks.containsKey(at.offset(0, 1, 0)))
+                    quad(g, image, project(x, y + 1, z + 1), project(x + 1, y + 1, z + 1), project(x, y + 1, z), 0, 0, 16, 16, 16, 16, tint);
+            }
+        }
+
+        private void ground(GuiGraphicsExtractor g, Scenery look) {
+            if (look.ground.equals("water") || look.ground.equals("lava")) {
+                sea(g, look.ground.equals("lava"), -5);
+                return;
+            }
+            Identifier image = tex(picture(look.ground));
+            int tint = look.ground.equals("grass_block") ? 0xFF7CBD4B : 0xFFFFFFFF;
+            for (int z = 45; z >= -18; z -= 3)
+                for (int x = -36; x < 36; x += 3) {
+                    double[] tl = project(x, -5, z + 3), tr = project(x + 3, -5, z + 3), bl = project(x, -5, z);
+                    if (tl[3] > 3 && bl[3] > 3) quad(g, image, tl, tr, bl, 0, 0, 16, 16, 16, 16, tint);
+                }
+        }
+
         private void arena3d(GuiGraphicsExtractor g, int width, int height, double t) {
             int mode = mode(), n = lanes.size();
             boolean ice = type == Game.HAZARD && (style == 3 || style == 9);
@@ -3428,48 +3638,27 @@ public class Mod implements ClientModInitializer {
             double spin = t < 0 ? t * 0.55 : Math.sin(t * 0.33) * 0.55;
             double zoom = t < 0 ? 1.5 + Math.min(1, -t / 3) : 1.5;
             camera(width, height, spin, radius * 0.95 * zoom / 1.5 + 2, radius * zoom + 4);
-            int ground = mode == 1 && !ice ? 0xFFD84315 : ice ? 0xFF81D4FA : mode == 3 ? 0xFF3E2723 : mode == 5 ? 0xFF1B5E20 : 0xFF3F51B5;
-            sky(g, width, height, mode == 2 ? 0xFF1C2331 : mode == 1 ? 0xFF4A148C : 0xFF7B4FA0,
-                    mode == 2 ? 0xFF546E7A : mode == 1 ? 0xFFFF7043 : 0xFFFFC371, ground);
-            sea(g, mode == 1 && !ice, -3.2);
-            String floorBlock = ice ? "packed_ice" : mode == 1 ? "polished_blackstone_bricks" : mode == 3 ? "cobblestone"
-                    : mode == 2 ? "deepslate_tiles" : type == Game.PVP ? "sandstone_top" : "stone_bricks";
-            String edgeBlock = ice ? "blue_ice" : mode == 1 ? "nether_bricks" : mode == 3 ? "mossy_cobblestone" : "red_concrete";
-            island(g, -radius - 12, 14, ice ? "snow" : "moss_block", "stone");
-            island(g, radius + 9, 20, ice ? "snow" : "moss_block", "cobblestone");
-            // glowing gates behind the platform
-            for (int k = 0; k < 4; k++) {
-                double a = k * Math.PI / 2 + Math.PI / 4, gx = Math.sin(a) * (radius + 1.5), gz = Math.cos(a) * (radius + 1.5);
-                if (project(gx, 0, gz)[3] < project(0, 0, 0)[3]) continue;
-                gate(g, gx, gz);
-            }
-            // the platform, built block by block from the back to the front
-            List<double[]> cells = new ArrayList<>();
-            int reach = (int) Math.ceil(radius);
-            for (int bx0 = -reach; bx0 < reach; bx0++)
-                for (int bz = -reach; bz < reach; bz++) {
-                    double far = Math.sqrt(sq(bx0 + 0.5) + sq(bz + 0.5));
-                    if (far <= radius) cells.add(new double[]{bx0, bz, far, project(bx0 + 0.5, 0, bz + 0.5)[3]});
-                }
-            cells.sort((a, b) -> Double.compare(b[3], a[3]));
-            for (double[] cell : cells) {
-                double bx0 = cell[0], bz = cell[1];
-                boolean edge = cell[2] > radius - 1.2;
-                if (edge) {
-                    block(g, (int) (bx0 + bz) % 4 == 0 ? "glowstone" : "prismarine_bricks", bx0, -2, bz, bx0 + 1, -1, bz + 1, 0xFFFFFFFF);
-                    block(g, ice ? "packed_ice" : "dark_prismarine", bx0, -1, bz, bx0 + 1, 0, bz + 1, 0xFFFFFFFF);
-                }
-                Identifier image = tex(edge ? edgeBlock : floorBlock);
-                quad(g, image, project(bx0, 0.001, bz + 1), project(bx0 + 1, 0.001, bz + 1), project(bx0, 0.001, bz), 0, 0, 16, 16, 16, 16, 0xFFFFFFFF);
-            }
+            Scenery look = Scenery.of(type, style);
+            sky(g, width, height, look.skyTop, look.skyLow, shade(look.skyLow, 0.6));
+            ground(g, look);
+            // build once per scene; small previews skip the scenery to stay fast
+            boolean small = width < 700;
+            Map<BlockPos, String> blocks = drawnBuilds.computeIfAbsent(small ? "small" : "full", key -> {
+                Map<BlockPos, String> made = new LinkedHashMap<>();
+                if (!small) look.decorate(made, (int) radius + 4);
+                made.putAll(look.platform(radius));
+                return made;
+            });
+            voxels(g, blocks);
+            List<int[]> homes = look.cells(radius);
             // where everybody is right now
             double[][] spot = new double[n][];
             Integer[] order = new Integer[n];
             for (int i = 0; i < n; i++) {
                 int rank = ranked.indexOf(lanes.get(i));
-                double a = i * 2.39996, r = radius * 0.72 * Math.sqrt((i + 0.5) / n);
                 double live = Math.max(0, Math.min(t, rank == 0 ? 10 : outTime(rank)));
-                double x = Math.sin(a) * r + Math.sin(live * 2.1 + i) * 0.7, z = Math.cos(a) * r + Math.cos(live * 1.7 + i * 2) * 0.7;
+                int[] home = homes.get(Math.floorMod(i * 97, homes.size()));
+                double x = home[0] + 0.5 + Math.sin(live * 2.1 + i) * 0.3, z = home[1] + 0.5 + Math.cos(live * 1.7 + i * 2) * 0.3;
                 double y = mode == 8 ? 2.2 + Math.sin(clock * 2 + i) * 0.25 : 0;
                 double gone = rank == 0 ? -1 : t - outTime(rank);
                 if (gone > 0) {
@@ -3577,15 +3766,20 @@ public class Mod implements ClientModInitializer {
             double turn = t < 0 ? t * 0.3 : -0.28 + Math.sin(t * 0.4) * 0.1;
             camera(width, height, turn, rockets ? 5 : half * 0.8 + 3, rockets ? half * 2 + 8 : half * 1.2 + 10);
             double lift = rockets ? Math.max(0, leader * 26 - 5) : 0;
-            if (rockets) {
-                midY += focus * lift / (camD + 0.1) * 0.6;
-                sky(g, width, height, 0xFF050520, 0xFF311B92, 0xFF263238);
-            } else sky(g, width, height, 0xFF42A5F5, 0xFFFFE0B2, water ? 0xFF1565C0 : 0xFF2E7D32);
+            Scenery look = Scenery.of(type, style);
+            if (rockets) midY += focus * lift / (camD + 0.1) * 0.6;
+            sky(g, width, height, look.skyTop, look.skyLow, shade(look.skyLow, 0.55));
+            ground(g, look);
+            if (width >= 700) voxels(g, drawnBuilds.computeIfAbsent("race", key -> {
+                Map<BlockPos, String> made = new LinkedHashMap<>();
+                look.decorate(made, (int) half + 5);
+                return made;
+            }));
             double shift = rockets ? 0 : follow;
             if (!rockets) {
                 for (int i = 0; i < n; i++) {
                     double z0 = -half + i * 2 * half / n, z1 = -half + (i + 1) * 2 * half / n;
-                    Identifier lane = tex(water ? "water_still" : i % 2 == 0 ? "dirt_path_top" : "coarse_dirt");
+                    Identifier lane = tex(water ? "water_still" : picture(i % 2 == 0 ? look.floor : look.edge));
                     int tint = water ? i % 2 == 0 ? 0xFF4A6FE0 : 0xFF5B86F0 : 0xFFFFFFFF;
                     int frame = water ? (int) (System.currentTimeMillis() / 110 % 32) : 0;
                     for (int cell = -19; cell < 21; cell += 2) {
